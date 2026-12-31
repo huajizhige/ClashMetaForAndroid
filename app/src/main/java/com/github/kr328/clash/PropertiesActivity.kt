@@ -22,13 +22,23 @@ class PropertiesActivity : BaseActivity<PropertiesDesign>() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                val d = design
-                if (d == null || !::original.isInitialized) {
-                    isEnabled = false; onBackPressedDispatcher.onBackPressed(); return
+                val currentDesign = design
+                if (currentDesign == null || !::original.isInitialized) {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                    return
                 }
-                launch { if (!d.progressing && (original == d.profile || d.requestExitWithoutSaving())) finish() }
+
+                launch {
+                    if (!currentDesign.progressing) {
+                        if (original == currentDesign.profile || currentDesign.requestExitWithoutSaving()) {
+                            finish()
+                        }
+                    }
+                }
             }
         })
     }

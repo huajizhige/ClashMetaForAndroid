@@ -37,7 +37,7 @@ class AppSettingsActivity : BaseActivity<AppSettingsDesign>(), Behavior {
                 events.onReceive {
                     when (it) {
                         Event.ClashStart, Event.ClashStop, Event.ServiceRecreated ->
-                            recreate()
+                            recreateOnce()
                         else -> Unit
                     }
                 }
@@ -45,7 +45,11 @@ class AppSettingsActivity : BaseActivity<AppSettingsDesign>(), Behavior {
                     when (request) {
                         AppSettingsDesign.Request.ReCreateAllActivities ->
                             ApplicationObserver.createdActivities.forEach {
-                                it.recreate()
+                                if (it is BaseActivity<*>) {
+                                    it.recreateOnce()
+                                } else if (!it.isFinishing && !it.isDestroyed) {
+                                    it.recreate()
+                                }
                             }
                         AppSettingsDesign.Request.RequestNotificationListenerPermission ->
                             requestNotificationListenerPermission()

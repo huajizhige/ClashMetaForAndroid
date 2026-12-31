@@ -23,12 +23,17 @@ import java.util.concurrent.TimeUnit
 
 class FilesActivity : BaseActivity<FilesDesign>() {
     private val popStackCallback = object : OnBackPressedCallback(false) {
-        override fun handleOnBackPressed() { design?.requests?.trySend(FilesDesign.Request.PopStack) }
+        override fun handleOnBackPressed() {
+            design?.requests?.trySend(FilesDesign.Request.PopStack)
+        }
     }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
         onBackPressedDispatcher.addCallback(this, popStackCallback)
     }
+
     override suspend fun main() {
         val uuid = intent.uuid ?: return finish()
         val profile = withProfile { queryByUUID(uuid) } ?: return finish()
