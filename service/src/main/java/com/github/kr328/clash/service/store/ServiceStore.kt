@@ -66,6 +66,11 @@ class ServiceStore(context: Context) {
         defaultValue = true
     )
 
+    var resetConnectionsOnNetworkChange by store.boolean(
+        key = "reset_connections_on_network_change",
+        defaultValue = true
+    )
+
     var keepAlive by store.boolean(
         key = "keep_alive",
         defaultValue = false

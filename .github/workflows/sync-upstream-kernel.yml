@@ -1,9 +1,7 @@
-name: Sync Upstream Kernel (Personal Branch)
+name: Sync Upstream Kernel & Auto-Build (Personal Mainline)
 
-# Runs ONLY on the personal branch (`perf/warnings-and-smoothness`), completely
-# separate from `main` so upstream PR branches stay clean.
-# Note: GitHub Actions runs `schedule` triggers from the repository's default
-# branch; `workflow_dispatch` works on any branch immediately.
+# Runs ONLY on the personal mainline (`perf/warnings-and-smoothness`) in the fork,
+# completely separate from `main` so upstream PR branches stay clean.
 on:
   schedule:
     - cron: '0 4 * * *'
@@ -18,6 +16,11 @@ on:
         type: boolean
         required: false
         default: false
+      force_build:
+        description: 'Force build and publish a new Release APK even if kernel is already up to date'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: write
@@ -28,7 +31,11 @@ concurrency:
 
 jobs:
   sync-kernel:
+    if: github.repository == 'huajizhige/ClashMetaForAndroid'
     runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.commit.outputs.pushed == 'true' }}
+      new_sub: ${{ steps.commit.outputs.new_sub }}
     env:
       TARGET_BRANCH: ${{ inputs.target_branch || 'perf/warnings-and-smoothness' }}
       UPSTREAM_REPO: https://github.com/MetaCubeX/ClashMetaForAndroid.git
@@ -40,7 +47,7 @@ jobs:
             exit 1
           fi
 
-      - name: Checkout personal branch
+      - name: Checkout personal mainline
         uses: actions/checkout@v4
         with:
           ref: ${{ env.TARGET_BRANCH }}
@@ -110,7 +117,8 @@ jobs:
             echo "changed=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Commit and push synced kernel to personal branch
+      - name: Commit and push synced kernel to personal mainline
+        id: commit
         if: ${{ steps.sync.outputs.changed == 'true' || steps.sync_head.outputs.changed == 'true' }}
         run: |
           git config user.name "github-actions[bot]"
@@ -124,3 +132,11 @@ jobs:
             core/src/main/golang/go.sum
           git commit -m "chore(core): sync upstream Mihomo kernel (${SUB:0:8})"
           git push origin "HEAD:${TARGET_BRANCH}"
+          echo "pushed=true" >> "$GITHUB_OUTPUT"
+          echo "new_sub=${SUB:0:8}" >> "$GITHUB_OUTPUT"
+
+  build-release:
+    needs: sync-kernel
+    if: ${{ needs.sync-kernel.outputs.changed == 'true' || inputs.force_build == true }}
+    uses: ./.github/workflows/build-personal-release.yml
+    secrets: inherit

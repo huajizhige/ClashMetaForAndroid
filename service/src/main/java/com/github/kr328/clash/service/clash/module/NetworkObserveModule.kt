@@ -8,6 +8,7 @@ import android.os.SystemClock
 import androidx.core.content.getSystemService
 import com.github.kr328.clash.common.log.Log
 import com.github.kr328.clash.core.Clash
+import com.github.kr328.clash.service.store.ServiceStore
 import com.github.kr328.clash.service.util.asSocketAddressText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -26,6 +27,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 class NetworkObserveModule(service: Service) : Module<Network?>(service) {
     private val connectivity = service.getSystemService<ConnectivityManager>()!!
+    private val serviceStore = ServiceStore(service)
     private val networks: Channel<Network?> = Channel(Channel.UNLIMITED)
     private val handoffSignals: Channel<HandoffSignal> = Channel(Channel.CONFLATED)
     private val coreNotifications: Channel<CoreNotification> = Channel(Channel.UNLIMITED)
@@ -546,7 +548,7 @@ class NetworkObserveModule(service: Service) : Module<Network?>(service) {
                     }
                     is CoreNotification.NetworkChanged -> {
                         Clash.notifyNetworkChanged(
-                            resetConnections = event.resetConnections,
+                            resetConnections = event.resetConnections && serviceStore.resetConnectionsOnNetworkChange,
                             minAgeMs = event.minAgeMs
                         )
                     }
