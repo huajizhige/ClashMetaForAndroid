@@ -15,5 +15,5 @@ func NotifyDnsChanged(dnsList string) {
 		addr = strings.Split(dnsList, ",")
 	}
 	dns.UpdateSystemDNS(addr)
-	dns.FlushCacheWithDefaultResolver()
+	flushDnsCacheAndReset()
 }
