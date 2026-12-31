@@ -1,0 +1,126 @@
+name: Sync Upstream Kernel (Personal Branch)
+
+# Runs ONLY on the personal branch (`perf/warnings-and-smoothness`), completely
+# separate from `main` so upstream PR branches stay clean.
+# Note: GitHub Actions runs `schedule` triggers from the repository's default
+# branch; `workflow_dispatch` works on any branch immediately.
+on:
+  schedule:
+    - cron: '0 4 * * *'
+  workflow_dispatch:
+    inputs:
+      target_branch:
+        description: 'Personal branch to sync upstream Mihomo kernel updates into'
+        required: false
+        default: 'perf/warnings-and-smoothness'
+      sync_mihomo_head:
+        description: 'Fallback to latest Mihomo Meta submodule HEAD if upstream update-dependencies has no newer commit'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-upstream-kernel-${{ inputs.target_branch || 'perf/warnings-and-smoothness' }}
+  cancel-in-progress: false
+
+jobs:
+  sync-kernel:
+    runs-on: ubuntu-latest
+    env:
+      TARGET_BRANCH: ${{ inputs.target_branch || 'perf/warnings-and-smoothness' }}
+      UPSTREAM_REPO: https://github.com/MetaCubeX/ClashMetaForAndroid.git
+    steps:
+      - name: Guard against running on main
+        run: |
+          if [ "$TARGET_BRANCH" = "main" ]; then
+            echo "Refusing to modify main branch." >&2
+            exit 1
+          fi
+
+      - name: Checkout personal branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TARGET_BRANCH }}
+          fetch-depth: 0
+          submodules: false
+
+      - name: Fetch upstream kernel update ref
+        id: fetch
+        run: |
+          git remote add upstream "$UPSTREAM_REPO" 2>/dev/null || git remote set-url upstream "$UPSTREAM_REPO"
+          git fetch upstream main --depth=1
+          MAIN_TS=$(git log -1 --format=%ct FETCH_HEAD)
+          git tag -f _upstream_main FETCH_HEAD
+          if git fetch upstream update-dependencies --depth=1 2>/dev/null; then
+            UPD_TS=$(git log -1 --format=%ct FETCH_HEAD)
+            git tag -f _upstream_upd FETCH_HEAD
+            if [ "$UPD_TS" -ge "$MAIN_TS" ]; then
+              echo "source_ref=_upstream_upd" >> "$GITHUB_OUTPUT"
+              echo "source_label=upstream/update-dependencies" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          echo "source_ref=_upstream_main" >> "$GITHUB_OUTPUT"
+          echo "source_label=upstream/main" >> "$GITHUB_OUTPUT"
+
+      - name: Sync kernel submodule pointer and Go module files from upstream
+        id: sync
+        run: |
+          SRC="${{ steps.fetch.outputs.source_ref }}"
+          CUR_SUB=$(git ls-tree HEAD core/src/foss/golang/clash | awk '{print $3}')
+          NEW_SUB=$(git ls-tree "$SRC" core/src/foss/golang/clash | awk '{print $3}')
+          echo "Current submodule: $CUR_SUB"
+          echo "Upstream submodule: $NEW_SUB"
+
+          if [ -n "$NEW_SUB" ] && [ "$CUR_SUB" != "$NEW_SUB" ]; then
+            git checkout "$SRC" -- \
+              core/src/foss/golang/clash \
+              core/src/foss/golang/go.mod \
+              core/src/foss/golang/go.sum \
+              core/src/main/golang/go.mod \
+              core/src/main/golang/go.sum
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "new_sub=$NEW_SUB" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Go (only when sync_mihomo_head fallback is requested)
+        if: ${{ steps.sync.outputs.changed == 'false' && inputs.sync_mihomo_head == true }}
+        uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c
+        with:
+          go-download-base-url: 'https://github.com/MetaCubeX/go/releases/download/build'
+          go-version: '1.26'
+
+      - name: Sync latest Mihomo Meta HEAD (optional manual fallback)
+        if: ${{ steps.sync.outputs.changed == 'false' && inputs.sync_mihomo_head == true }}
+        id: sync_head
+        run: |
+          git submodule update --init --recursive --remote --force core/src/foss/golang/clash
+          go install github.com/metacubex/update-go-mod-replace@latest
+          (cd core/src/foss/golang && update-go-mod-replace clash/go.mod go.mod && go mod tidy)
+          (cd core/src/main/golang && update-go-mod-replace ../../foss/golang/clash/go.mod go.mod && go mod tidy)
+          if ! git diff --quiet -- core/src/foss/golang/clash core/src/foss/golang/go.mod core/src/foss/golang/go.sum core/src/main/golang/go.mod core/src/main/golang/go.sum; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "new_sub=$(git -C core/src/foss/golang/clash rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Commit and push synced kernel to personal branch
+        if: ${{ steps.sync.outputs.changed == 'true' || steps.sync_head.outputs.changed == 'true' }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          SUB="${{ steps.sync.outputs.new_sub || steps.sync_head.outputs.new_sub }}"
+          git add -- \
+            core/src/foss/golang/clash \
+            core/src/foss/golang/go.mod \
+            core/src/foss/golang/go.sum \
+            core/src/main/golang/go.mod \
+            core/src/main/golang/go.sum
+          git commit -m "chore(core): sync upstream Mihomo kernel (${SUB:0:8})"
+          git push origin "HEAD:${TARGET_BRANCH}"
