@@ -15,8 +15,10 @@ import com.github.kr328.clash.common.util.ticker
 import com.github.kr328.clash.core.Clash
 import com.github.kr328.clash.core.util.trafficDownload
 import com.github.kr328.clash.core.util.trafficUpload
+import com.github.kr328.clash.service.ClashService
 import com.github.kr328.clash.service.R
 import com.github.kr328.clash.service.StatusProvider
+import com.github.kr328.clash.service.store.ServiceStore
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.selects.select
@@ -26,6 +28,7 @@ class DynamicNotificationModule(service: Service) : Module<Unit>(service) {
     private val builder = NotificationCompat.Builder(service, StaticNotificationModule.CHANNEL_ID)
         .setSmallIcon(R.drawable.ic_logo_service)
         .setOngoing(true)
+        .setLocalOnly(true)
         .setColor(service.getColorCompat(R.color.color_clash))
         .setOnlyAlertOnce(true)
         .setShowWhen(false)
@@ -82,7 +85,8 @@ class DynamicNotificationModule(service: Service) : Module<Unit>(service) {
         }
         var shouldUpdate = service.getSystemService<PowerManager>()?.isInteractive ?: true
         StatusProvider.currentProfile?.let { currentTitle = it; update(force = true) }
-        val ticker = ticker(TimeUnit.SECONDS.toMillis(1))
+        val intervalSeconds = if (service is ClashService && ServiceStore(service).keepAlive) 2L else 1L
+        val ticker = ticker(TimeUnit.SECONDS.toMillis(intervalSeconds))
 
         while (true) {
             select<Unit> {
