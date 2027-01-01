@@ -2,6 +2,7 @@ package com.github.kr328.clash.core.bridge
 
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.system.Os
 import androidx.annotation.Keep
 import com.github.kr328.clash.common.Global
 import com.github.kr328.clash.common.log.Log
@@ -65,6 +66,18 @@ object Bridge {
     private external fun nativeInit(home: String, versionName: String, sdkVersion: Int)
 
     init {
+        // Go's runtime defaults to MADV_DONTNEED only for GOOS=="linux", leaving GOOS=="android"
+        // on MADV_FREE (LazyFree pages still counted in RSS/PSS/LMK on Android 8+).
+        // Os.getenv/Os.setenv are public since API 21 (Android 5.0) and MADV_DONTNEED since Linux 2.6.
+        runCatching {
+            val current = Os.getenv("GODEBUG")
+            if (current.isNullOrEmpty()) {
+                Os.setenv("GODEBUG", "madvdontneed=1", false)
+            } else if (!current.contains("madvdontneed")) {
+                Os.setenv("GODEBUG", "$current,madvdontneed=1", true)
+            }
+        }
+
         System.loadLibrary("bridge")
 
         val ctx = Global.application

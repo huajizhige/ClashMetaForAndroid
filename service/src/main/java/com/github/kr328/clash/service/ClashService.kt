@@ -2,6 +2,7 @@ package com.github.kr328.clash.service
 
 import android.content.Intent
 import android.os.Binder
+import android.os.Build
 import android.os.IBinder
 import com.github.kr328.clash.common.log.Log
 import com.github.kr328.clash.service.clash.clashRuntime
@@ -41,7 +42,9 @@ class ClashService : BaseService() {
         else
             install(StaticNotificationModule(self))
 
-        install(AppListCacheModule(self))
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            install(AppListCacheModule(self))
+        }
         install(TimeZoneModule(self))
         install(SuspendModule(self))
         install(KeepAliveTrimModule(self))

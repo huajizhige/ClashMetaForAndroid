@@ -14,21 +14,26 @@ class AppListCacheModule(service: Service) : Module<Unit>(service) {
         if (sharedUserId?.isNotBlank() == true) sharedUserId!! else packageName
 
     private fun reload() {
-        val packages = service.packageManager.getInstalledPackages(0)
-            .filter { it.applicationInfo != null }
-            .groupBy { it.uniqueUidName() }
-            .map { (_, v) ->
-                val info = v[0]
+        val installed = service.packageManager.getInstalledPackages(0)
+        val firstByKey = HashMap<String, PackageInfo>(installed.size)
+        val duplicateKeys = HashSet<String>()
 
-                if (v.size == 1) {
-                    // Force use package name if only one app in a single sharedUid group
-                    // Example: firefox
-
-                    info.applicationInfo!!.uid to info.packageName
-                } else {
-                    info.applicationInfo!!.uid to info.uniqueUidName()
-                }
+        for (info in installed) {
+            if (info.applicationInfo == null) continue
+            val key = info.uniqueUidName()
+            if (firstByKey.containsKey(key)) {
+                duplicateKeys.add(key)
+            } else {
+                firstByKey[key] = info
             }
+        }
+
+        val packages = ArrayList<Pair<Int, String>>(firstByKey.size)
+        for ((key, info) in firstByKey) {
+            val uid = info.applicationInfo!!.uid
+            val name = if (key in duplicateKeys) key else info.packageName
+            packages.add(uid to name)
+        }
 
         Clash.notifyInstalledAppsChanged(packages)
 

@@ -14,8 +14,6 @@ import (
 	"cfa/native/config"
 	"cfa/native/delegate"
 	"cfa/native/tunnel"
-
-	"github.com/metacubex/mihomo/log"
 )
 
 func main() {
@@ -52,10 +50,5 @@ func reset() {
 
 //export forceGc
 func forceGc() {
-	go func() {
-		log.Infoln("[APP] request force GC")
-
-		runtime.GC()
-		debug.FreeOSMemory()
-	}()
+	tunnel.ForceReclaim()
 }

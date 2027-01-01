@@ -19,11 +19,11 @@ import (
 )
 
 const (
-	steadyGCPercent   = 50
-	steadyMemoryLimit = 96 << 20
+	steadyGCPercent   = 25
+	steadyMemoryLimit = 64 << 20
 	// During config & large rule-provider parsing, temporarily allow up to 128 MiB
 	// with GOGC=100 to prevent mid-parse GC thrashing while keeping peak VmHWM well
-	// below OEM PSI/LMK kill thresholds, then immediately restore compact 96 MiB limits.
+	// below OEM PSI/LMK kill thresholds, then immediately restore compact 64 MiB limits.
 	loadGCPercent   = 100
 	loadMemoryLimit = 128 << 20
 )

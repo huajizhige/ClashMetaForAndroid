@@ -5,6 +5,7 @@ import android.content.Context
 import com.github.kr328.clash.common.Global
 import com.github.kr328.clash.common.compat.currentProcessName
 import com.github.kr328.clash.common.log.Log
+import com.github.kr328.clash.design.adapter.AppAdapter
 import com.github.kr328.clash.remote.Remote
 import com.github.kr328.clash.service.util.sendServiceRecreated
 import com.github.kr328.clash.util.clashDir
@@ -63,6 +64,22 @@ class MainApplication : Application() {
                 tempFile.delete()
                 Log.w("Extract geo asset $assetName failed: ${e.message}", e)
             }
+        }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+
+        if (currentProcessName == packageName) {
+            AppAdapter.trimMemory(level)
+        }
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+
+        if (currentProcessName == packageName) {
+            AppAdapter.clearIconCache()
         }
     }
 

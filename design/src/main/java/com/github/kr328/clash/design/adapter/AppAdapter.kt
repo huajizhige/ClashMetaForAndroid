@@ -1,5 +1,6 @@
 package com.github.kr328.clash.design.adapter
 
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.graphics.drawable.Drawable
 import android.util.LruCache
@@ -94,6 +95,16 @@ class AppAdapter(
     }
 
     companion object {
-        private val iconCache = LruCache<String, Drawable>(160)
+        private val iconCache = LruCache<String, Drawable>(96)
+
+        fun trimMemory(level: Int) {
+            if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+                iconCache.evictAll()
+            }
+        }
+
+        fun clearIconCache() {
+            iconCache.evictAll()
+        }
     }
 }
