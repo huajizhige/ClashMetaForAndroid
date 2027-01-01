@@ -18,6 +18,10 @@ class ClashManager(private val context: Context) : IClashManager,
     private val store = ServiceStore(context)
     private var logReceiver: ReceiveChannel<LogMessage>? = null
 
+    override fun queryCoreVersion(): String {
+        return Clash.coreVersion()
+    }
+
     override fun queryTunnelState(): TunnelState {
         return Clash.queryTunnelState()
     }

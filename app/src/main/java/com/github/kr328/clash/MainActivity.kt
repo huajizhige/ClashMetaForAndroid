@@ -21,7 +21,6 @@ import com.github.kr328.clash.util.startClashService
 import com.github.kr328.clash.util.stopClashService
 import com.github.kr328.clash.util.withClash
 import com.github.kr328.clash.util.withProfile
-import com.github.kr328.clash.core.BuildConfig as CoreBuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -29,6 +28,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.TimeUnit
 import com.github.kr328.clash.design.R as DesignR
 
@@ -154,9 +154,21 @@ class MainActivity : BaseActivity<MainDesign>() {
     }
 
     private suspend fun queryAppVersionName(): String {
-        return withContext(Dispatchers.IO) {
-            packageManager.getPackageInfo(packageName, 0).versionName + "\n" +
-                CoreBuildConfig.CORE_VERSION.replace("_", "-")
+        val appVersion = withContext(Dispatchers.IO) {
+            packageManager.getPackageInfo(packageName, 0).versionName
+        }
+        val coreVersion = withTimeoutOrNull(TimeUnit.SECONDS.toMillis(3)) {
+            runCatching {
+                withClash {
+                    queryCoreVersion()
+                }
+            }.getOrNull()
+        }?.replace("_", "-")
+
+        return if (coreVersion.isNullOrBlank()) {
+            appVersion ?: "unknown"
+        } else {
+            "$appVersion\n$coreVersion"
         }
     }
 

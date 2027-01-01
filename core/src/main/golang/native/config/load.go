@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"cfa/native/app"
+	"cfa/native/mempolicy"
 
 	"github.com/metacubex/mihomo/common/yaml"
 	"github.com/metacubex/mihomo/config"
@@ -18,25 +19,14 @@ import (
 	"github.com/metacubex/mihomo/log"
 )
 
-const (
-	steadyGCPercent   = 25
-	steadyMemoryLimit = 64 << 20
-	// During config & large rule-provider parsing, temporarily allow up to 128 MiB
-	// with GOGC=100 to prevent mid-parse GC thrashing while keeping peak VmHWM well
-	// below OEM PSI/LMK kill thresholds, then immediately restore compact 64 MiB limits.
-	loadGCPercent   = 100
-	loadMemoryLimit = 128 << 20
-)
-
 var (
-	loadGcMux      sync.Mutex
-	loadGen        atomic.Uint64
-	defaultLoaded  atomic.Bool
+	loadGcMux     sync.Mutex
+	loadGen       atomic.Uint64
+	defaultLoaded atomic.Bool
 )
 
 func ApplySteadyMemoryPolicy() {
-	debug.SetGCPercent(steadyGCPercent)
-	debug.SetMemoryLimit(steadyMemoryLimit)
+	mempolicy.ApplySteady()
 }
 
 func logDns(cfg *config.RawConfig) {
@@ -90,11 +80,7 @@ func Parse(rawConfig *config.RawConfig) (*config.Config, error) {
 
 func Load(path string) error {
 	loadGcMux.Lock()
-	// Temporarily relax GC pacing during config & large rule-provider parsing so
-	// listeners become ready quickly without spiking VmHWM past OEM PSI limits,
-	// then restore compact steady-state limits.
-	debug.SetGCPercent(loadGCPercent)
-	debug.SetMemoryLimit(loadMemoryLimit)
+	mempolicy.ApplyLoad()
 	defer func() {
 		ApplySteadyMemoryPolicy()
 		loadGcMux.Unlock()
@@ -125,16 +111,10 @@ func Load(path string) error {
 	rawCfg = nil
 	cfg = nil
 
-	// Release transient startup/rule-parse allocations asynchronously so callers
-	// (selector restoration & first SOCKS connections) are not blocked by STW GC.
+	// Release transient startup/rule-parse allocations asynchronously after
+	// initial listeners and proxy groups settle, avoiding STW pauses on startup.
 	gen := loadGen.Add(1)
-	time.AfterFunc(400*time.Millisecond, func() {
-		if loadGen.Load() == gen {
-			runtime.GC()
-			debug.FreeOSMemory()
-		}
-	})
-	time.AfterFunc(4*time.Second, func() {
+	time.AfterFunc(2500*time.Millisecond, func() {
 		if loadGen.Load() == gen {
 			runtime.GC()
 			debug.FreeOSMemory()

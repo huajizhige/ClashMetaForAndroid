@@ -19,10 +19,9 @@ var (
 	lastReclaimUnix atomic.Int64
 )
 
-// ReclaimMemory asynchronously runs two GC cycles (flushing Go's two-generation
-// sync.Pool victim caches such as Mihomo's packet buffer pools) and returns freed
-// spans to the OS immediately via MADV_DONTNEED. Concurrent or overly frequent
-// requests within minInterval are coalesced to avoid CPU/battery waste.
+// ReclaimMemory asynchronously runs a GC cycle and returns freed heap spans
+// to the OS via MADV_DONTNEED. Concurrent or overly frequent requests within
+// minInterval are coalesced to avoid CPU/battery waste.
 func ReclaimMemory(reason string, minInterval time.Duration) {
 	now := time.Now().UnixNano()
 	if minInterval > 0 {

@@ -84,6 +84,11 @@ jobs:
             echo "PERSONAL_KEYSTORE_BASE64 not set; falling back to runner debug signing."
           fi
 
+      - name: Run Go & JVM Regression Tests
+        run: |
+          (cd core/src/foss/golang && go test -v -count=1 -tags "foss with_gvisor cmfa" cfa/native/mempolicy cfa/native/tunnel)
+          ./gradlew --no-daemon :core:testAlphaDebugUnitTest :service:testAlphaDebugUnitTest
+
       - name: Build Alpha Release APKs
         run: ./gradlew --no-daemon :app:assembleAlphaRelease
 

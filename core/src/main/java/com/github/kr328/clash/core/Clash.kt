@@ -30,6 +30,10 @@ object Clash {
         Bridge.nativeReset()
     }
 
+    fun coreVersion(): String {
+        return Bridge.nativeCoreVersion()
+    }
+
     fun forceGc() {
         Bridge.nativeForceGc()
     }
@@ -251,7 +255,7 @@ object Clash {
         val connections: List<RawConnectionTracker?>? = null,
     )
 
-    private fun parseRfc3339ToEpochMillis(value: String): Long {
+    internal fun parseRfc3339ToEpochMillis(value: String): Long {
         if (value.length < 20) return 0L
         if (value[4] != '-' || value[7] != '-' || (value[10] != 'T' && value[10] != 't') ||
             value[13] != ':' || value[16] != ':'
@@ -345,15 +349,7 @@ object Clash {
         return Bridge.nativeCallLocalApi(method, path, body)
     }
 
-    fun queryConnections(): ConnectionSnapshot {
-        val memInuse = callLocalApi("GET", "/memory")
-            ?.let {
-                runCatching {
-                    ConfigurationOverrideJson.decodeFromString(RawMemoryResponse.serializer(), it).inuse
-                }.getOrDefault(0L)
-            }
-            ?: 0L
-        val payload = callLocalApi("GET", "/connections") ?: return ConnectionSnapshot(memory = memInuse)
+    internal fun decodeConnectionsSnapshot(payload: String, fallbackMemory: Long = 0L): ConnectionSnapshot {
         val raw = ConfigurationOverrideJson.decodeFromString(
             RawConnectionSnapshot.serializer(),
             payload
@@ -383,9 +379,21 @@ object Clash {
         return ConnectionSnapshot(
             downloadTotal = raw.downloadTotal,
             uploadTotal = raw.uploadTotal,
-            memory = if (raw.memory > 0L) raw.memory else memInuse,
+            memory = if (raw.memory > 0L) raw.memory else fallbackMemory,
             connections = items,
         )
+    }
+
+    fun queryConnections(): ConnectionSnapshot {
+        val memInuse = callLocalApi("GET", "/memory")
+            ?.let {
+                runCatching {
+                    ConfigurationOverrideJson.decodeFromString(RawMemoryResponse.serializer(), it).inuse
+                }.getOrDefault(0L)
+            }
+            ?: 0L
+        val payload = callLocalApi("GET", "/connections") ?: return ConnectionSnapshot(memory = memInuse)
+        return decodeConnectionsSnapshot(payload, memInuse)
     }
 
     fun closeConnection(id: String = "") {
@@ -393,8 +401,7 @@ object Clash {
         callLocalApi("DELETE", path)
     }
 
-    fun queryRules(): List<RuleInfo> {
-        val payload = callLocalApi("GET", "/rules") ?: return emptyList()
+    internal fun decodeRules(payload: String): List<RuleInfo> {
         val raw = ConfigurationOverrideJson.decodeFromString(
             RawRulesResponse.serializer(),
             payload
@@ -413,6 +420,11 @@ object Clash {
                 missCount = extra?.missCount ?: 0L,
             )
         }
+    }
+
+    fun queryRules(): List<RuleInfo> {
+        val payload = callLocalApi("GET", "/rules") ?: return emptyList()
+        return decodeRules(payload)
     }
 
     fun setRuleDisabled(index: Int, disabled: Boolean): Boolean {
