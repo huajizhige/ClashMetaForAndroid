@@ -57,8 +57,56 @@ dependencies {
 }
 
 afterEvaluate {
-    tasks.withType(GolangBuildTask::class.java).forEach {
-        it.inputs.dir(golangSource)
+    tasks.withType(GolangBuildTask::class.java).forEach { task ->
+        task.inputs.dir(golangSource)
+        task.inputs.property("godebugMadvDontNeed", "madvdontneed=1")
+        task.doFirst {
+            // Go defaults debug.madvdontneed=1 only for GOOS=="linux", leaving GOOS=="android"
+            // on MADV_FREE (LazyFree pages stay counted in RSS/PSS/LMK on Android 8+).
+            // In c-shared libraries on Android, goenvs_unix() does not read post-fork setenv(),
+            // so embed madvdontneed=1 into runtime.godebugDefault while preserving go.mod defaults.
+            val cmd = task.commandLine.toMutableList()
+            val goExe = cmd.firstOrNull() ?: "go"
+            val pkgArg = cmd.lastOrNull() ?: "cfa/native"
+            val tagsIdx = cmd.indexOf("-tags")
+            val listCmd = mutableListOf(goExe, "list")
+            if (tagsIdx >= 0 && tagsIdx + 1 < cmd.size) {
+                listCmd.add("-tags")
+                listCmd.add(cmd[tagsIdx + 1])
+            }
+            listCmd.add("-f")
+            listCmd.add("{{.DefaultGODEBUG}}")
+            listCmd.add(pkgArg)
+
+            val defaultGodebug = runCatching {
+                val pb = ProcessBuilder(listCmd)
+                    .directory(task.workingDir)
+                    .redirectError(ProcessBuilder.Redirect.DISCARD)
+                val envMap = pb.environment()
+                task.environment.forEach { (k, v) -> if (v != null) envMap[k] = v.toString() }
+                val proc = pb.start()
+                val out = proc.inputStream.bufferedReader().readText().trim()
+                if (proc.waitFor() == 0) out else ""
+            }.getOrDefault("")
+
+            val mergedGodebug = when {
+                defaultGodebug.isEmpty() -> "madvdontneed=1"
+                defaultGodebug.contains("madvdontneed=") -> defaultGodebug
+                else -> "$defaultGodebug,madvdontneed=1"
+            }
+            val extraFlag = "-X=runtime.godebugDefault=$mergedGodebug"
+            val ldIdx = cmd.indexOf("-ldflags")
+            if (ldIdx >= 0 && ldIdx + 1 < cmd.size) {
+                if (!cmd[ldIdx + 1].contains("runtime.godebugDefault")) {
+                    cmd[ldIdx + 1] = "${cmd[ldIdx + 1]} $extraFlag"
+                }
+            } else {
+                val insertAt = cmd.indexOf("-o").takeIf { idx -> idx >= 0 } ?: 2
+                cmd.add(insertAt, "-ldflags")
+                cmd.add(insertAt + 1, extraFlag)
+            }
+            task.setCommandLine(cmd)
+        }
     }
 }
 
