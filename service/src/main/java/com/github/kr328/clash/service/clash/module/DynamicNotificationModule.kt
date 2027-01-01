@@ -45,6 +45,7 @@ class DynamicNotificationModule(service: Service) : Module<Unit>(service) {
         )
 
     private val notificationManager = NotificationManagerCompat.from(service)
+    private val serviceStore = ServiceStore(service)
 
     private var currentTitle: String = "Not Selected"
     private var lastPosted: Triple<String, String, String>? = null
@@ -52,13 +53,15 @@ class DynamicNotificationModule(service: Service) : Module<Unit>(service) {
     private fun compactTraffic(value: String): String =
         if (value.endsWith(" Bytes")) value.dropLast(4) else value
 
-    private fun compactHeader(value: String): String {
+    private fun compactHeader(value: String, fullUnit: Boolean): String {
         val s = compactTraffic(value)
         val sp = s.indexOf(' ')
         if (sp <= 0 || sp + 1 >= s.length) return s
         val dot = s.indexOf('.')
         val end = if (dot !in 0 until sp) sp else if (dot >= 2) dot else if (dot + 2 <= sp && s[dot + 1] != '0') dot + 2 else dot
-        return s.substring(0, end) + s[sp + 1]
+        val unitChar = s[sp + 1]
+        val unit = if (fullUnit && unitChar != 'B') "${unitChar}B" else unitChar.toString()
+        return s.substring(0, end) + unit
     }
 
     private fun update(force: Boolean = false) {
@@ -66,7 +69,12 @@ class DynamicNotificationModule(service: Service) : Module<Unit>(service) {
         if (active != null) currentTitle = active else if (!force) return
         val now = Clash.queryTrafficNow()
         val total = Clash.queryTrafficTotal()
-        val sub = service.getString(R.string.clash_notification_used_summary, compactHeader(total.trafficDownload()), compactHeader(total.trafficUpload()))
+        val fullUnit = serviceStore.notificationFullUnits
+        val sub = service.getString(
+            R.string.clash_notification_used_summary,
+            compactHeader(total.trafficDownload(), fullUnit),
+            compactHeader(total.trafficUpload(), fullUnit),
+        )
         val text = service.getString(R.string.clash_notification_speed_compact, "${compactTraffic(now.trafficDownload())}/s", "${compactTraffic(now.trafficUpload())}/s")
         val snap = Triple(currentTitle, text, sub)
         if (!force && snap == lastPosted) return
@@ -85,7 +93,7 @@ class DynamicNotificationModule(service: Service) : Module<Unit>(service) {
         }
         var shouldUpdate = service.getSystemService<PowerManager>()?.isInteractive ?: true
         StatusProvider.currentProfile?.let { currentTitle = it; update(force = true) }
-        val intervalSeconds = if (service is ClashService && ServiceStore(service).keepAlive) 2L else 1L
+        val intervalSeconds = if (service is ClashService && serviceStore.keepAlive) 2L else 1L
         val ticker = ticker(TimeUnit.SECONDS.toMillis(intervalSeconds))
 
         while (true) {

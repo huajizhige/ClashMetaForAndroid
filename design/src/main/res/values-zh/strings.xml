@@ -318,6 +318,8 @@
     <string name="copied">已复制</string>
     <string name="search_rules_hint">搜索规则类型、内容或策略组</string>
     <string name="no_rules_found">暂无规则</string>
+    <string name="notification_full_units">通知栏使用完整单位</string>
+    <string name="notification_full_units_summary">通知栏顶部显示 KB/MB/GB，关闭则显示紧凑的 K/M/G 以防长配置名截断</string>
 
     <string name="keep_alive">后台保活（SOCKS 模式）</string>
     <string name="keep_alive_summary">仅作用于 SOCKS 模式（ClashService）：零唤醒闹钟防高耗电查杀、事件驱动恢复与内存瘦身；VPN 模式由系统 VpnService 托管，不受影响</string>
