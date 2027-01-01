@@ -59,8 +59,13 @@ class RulesDesign(context: Context) : Design<RulesDesign.Request>(context) {
         }
 
         coroutineContext[Job]?.invokeOnCompletion {
-            filterJob?.cancel()
-            filterJob = null
+            binding.root.post {
+                filterJob?.cancel()
+                filterJob = null
+                allRules = emptyList()
+                binding.recyclerView.adapter = null
+                adapter.clear()
+            }
         }
     }
 

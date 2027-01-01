@@ -42,6 +42,14 @@ class RuleAdapter(
         }
     }
 
+    fun clear() {
+        val oldSize = items.size
+        items = emptyList()
+        if (oldSize > 0 && hasObservers()) {
+            notifyItemRangeRemoved(0, oldSize)
+        }
+    }
+
     override fun getItemId(position: Int): Long = items[position].index.toLong()
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
