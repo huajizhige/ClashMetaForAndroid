@@ -1,6 +1,7 @@
 package tunnel
 
 import (
+	"runtime"
 	"runtime/debug"
 	"sync/atomic"
 	"time"
@@ -58,6 +59,11 @@ func ReclaimMemory(reason string, minInterval time.Duration) {
 	go func() {
 		defer reclaimInFlight.Store(false)
 		log.Infoln("[APP] reclaim memory (%s)", reason)
+		// Run two GC cycles (runtime.GC + the GC inside debug.FreeOSMemory):
+		// Go's sync.Pool requires 2 GC cycles (local -> victim -> freed) to
+		// actually evict mihomo/common/pool and TLS/QUIC buffers before
+		// FreeOSMemory unmaps the freed spans via MADV_DONTNEED.
+		runtime.GC()
 		debug.FreeOSMemory()
 	}()
 }

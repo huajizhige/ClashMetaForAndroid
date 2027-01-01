@@ -8,6 +8,7 @@ package main
 import "C"
 
 import (
+	"runtime"
 	"runtime/debug"
 
 	"cfa/native/config"
@@ -41,6 +42,8 @@ func reset() {
 	tunnel.CloseAllConnections()
 
 	if wasReset {
+		// Two GC cycles evict sync.Pool victim caches before FreeOSMemory unmaps spans.
+		runtime.GC()
 		debug.FreeOSMemory()
 	}
 }

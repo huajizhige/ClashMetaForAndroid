@@ -9,6 +9,7 @@ import (
 	U "net/url"
 	"os"
 	P "path"
+	"runtime"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -183,6 +184,7 @@ func FetchAndValid(
 	var rawCfg *config.RawConfig
 	defer func() {
 		rawCfg = nil
+		runtime.GC()
 		debug.FreeOSMemory()
 	}()
 

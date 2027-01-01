@@ -218,14 +218,19 @@ func TestReclaimMemoryCoalescing(t *testing.T) {
 
 	runtime.ReadMemStats(&after)
 	gcDelta := after.NumGC - before.NumGC
-	if gcDelta == 0 || gcDelta > 2 {
-		t.Fatalf("expected 20 rate-limited ReclaimMemory calls to coalesce to 1 GC cycle, got gcDelta=%d", gcDelta)
+	// A single coalesced reclaim runs 2 GC cycles (sync.Pool eviction + FreeOSMemory).
+	if gcDelta < 2 || gcDelta > 4 {
+		t.Fatalf("expected 20 rate-limited ReclaimMemory calls to coalesce to 1 reclaim (2 GC cycles), got gcDelta=%d", gcDelta)
 	}
 	if got := runtime.NumGoroutine(); got > baseGoroutines+4 {
 		t.Fatalf("ReclaimMemory spawned too many goroutines: base=%d got=%d", baseGoroutines, got)
 	}
 
-	// Verify minInterval=0 bypasses the 5s cooldown immediately while still coalescing.
+	// Verify minInterval=0 bypasses the 5s cooldown immediately while still coalescing
+	// AND evicts sync.Pool victim caches (preventing +30-50 MiB post-burst buffer retention).
+	var pool sync.Pool
+	pool.Put(make([]byte, 2<<20))
+
 	var beforeZero, afterZero runtime.MemStats
 	runtime.ReadMemStats(&beforeZero)
 	for i := 0; i < 10; i++ {
@@ -234,7 +239,10 @@ func TestReclaimMemoryCoalescing(t *testing.T) {
 	waitReclaimIdle(t)
 	runtime.ReadMemStats(&afterZero)
 	zeroGcDelta := afterZero.NumGC - beforeZero.NumGC
-	if zeroGcDelta == 0 || zeroGcDelta > 2 {
+	if zeroGcDelta < 2 || zeroGcDelta > 4 {
 		t.Fatalf("expected minInterval=0 ReclaimMemory to bypass cooldown and coalesce, got gcDelta=%d", zeroGcDelta)
+	}
+	if got := pool.Get(); got != nil {
+		t.Fatalf("expected ReclaimMemory to evict sync.Pool victim cache, but pooled buffer survived")
 	}
 }

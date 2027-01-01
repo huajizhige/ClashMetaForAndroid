@@ -37,10 +37,13 @@ func TestSteadyPolicyPreventsThrashing(t *testing.T) {
 	if gotLoadGC := debug.SetGCPercent(-1); gotLoadGC != LoadGCPercent() {
 		t.Fatalf("applied load GOGC = %d, want %d", gotLoadGC, LoadGCPercent())
 	}
-	if gotLoadLimit := debug.SetMemoryLimit(-1); gotLoadLimit != math.MaxInt64 {
-		t.Fatalf("applied load GOMEMLIMIT = %d, want math.MaxInt64", gotLoadLimit)
+	if gotLoadLimit := debug.SetMemoryLimit(-1); gotLoadLimit != LoadMemoryLimit() {
+		t.Fatalf("applied load GOMEMLIMIT = %d, want %d", gotLoadLimit, LoadMemoryLimit())
 	}
 	ApplySteady()
+	if gotRestoredLimit := debug.SetMemoryLimit(-1); gotRestoredLimit != math.MaxInt64 {
+		t.Fatalf("restored steady GOMEMLIMIT = %d, want math.MaxInt64", gotRestoredLimit)
+	}
 }
 
 var heapChurnSink []byte
