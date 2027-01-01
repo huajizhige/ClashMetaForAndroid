@@ -263,6 +263,7 @@
     <string name="reset_connections_on_network_change_summary">切換網絡時自動斷開舊連接，避免長連接假死卡頓</string>
     <string name="connections">活躍連接</string>
     <string name="rules">分流規則</string>
+    <string name="clash_not_running">Clash 未運行</string>
     <string name="close_all_connections">斷開全部連接</string>
     <string name="close_all_connections_confirm">確定要斷開目前所有活躍連接嗎？</string>
     <string name="close_connection">斷開此連接</string>
@@ -275,7 +276,7 @@
     <string name="connections_paused">已暫停</string>
     <string name="connection_status_active">活躍中</string>
     <string name="connection_status_closed">已斷開</string>
-    <string name="connection_upload">上傳</string>
+    <string name="connection_upload">上載</string>
     <string name="connection_download">下載</string>
     <string name="connection_field_target">目標地址</string>
     <string name="connection_field_dest_ip">目標 IP</string>
@@ -288,7 +289,7 @@
     <string name="connection_field_started">建立時間</string>
     <string name="connection_info_header">連接資訊 · 點按任意項複製</string>
     <string name="connections_active_count">%1$d 條活躍</string>
-    <string name="connection_core_memory">核心</string>
+    <string name="connection_core_memory">內核</string>
     <string name="connection_total_prefix">已用 %1$s</string>
     <string name="connection_cumulative_label">已用</string>
     <string name="copy_target">複製目標</string>

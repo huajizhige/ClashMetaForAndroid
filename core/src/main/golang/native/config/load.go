@@ -21,11 +21,42 @@ import (
 )
 
 var (
-	loadGcMux      sync.Mutex
-	loadGen        atomic.Uint64
-	defaultLoaded  atomic.Bool
-	postLoadTimers []*time.Timer
+	loadGcMux          sync.Mutex
+	loadGen            atomic.Uint64
+	defaultLoaded      atomic.Bool
+	postLoadTimers     []*time.Timer
+	postLoadPolicyHeld bool
+
+	gcPolicyMux    sync.Mutex
+	loadPolicyRefs int
 )
+
+func beginLoadPolicy() {
+	gcPolicyMux.Lock()
+	loadPolicyRefs++
+	if loadPolicyRefs == 1 {
+		mempolicy.ApplyLoad()
+	}
+	gcPolicyMux.Unlock()
+}
+
+func endLoadPolicy() {
+	gcPolicyMux.Lock()
+	if loadPolicyRefs > 0 {
+		loadPolicyRefs--
+		if loadPolicyRefs == 0 {
+			mempolicy.ApplySteady()
+		}
+	}
+	gcPolicyMux.Unlock()
+}
+
+func releasePostLoadPolicyLocked() {
+	if postLoadPolicyHeld {
+		postLoadPolicyHeld = false
+		endLoadPolicy()
+	}
+}
 
 func stopPostLoadTimersLocked() {
 	for i, t := range postLoadTimers {
@@ -38,7 +69,11 @@ func stopPostLoadTimersLocked() {
 }
 
 func ApplySteadyMemoryPolicy() {
-	mempolicy.ApplySteady()
+	gcPolicyMux.Lock()
+	if loadPolicyRefs == 0 {
+		mempolicy.ApplySteady()
+	}
+	gcPolicyMux.Unlock()
 }
 
 func logDns(cfg *config.RawConfig) {
@@ -96,13 +131,14 @@ func Load(path string) error {
 	defer loadGcMux.Unlock()
 
 	stopPostLoadTimersLocked()
+	releasePostLoadPolicyLocked()
 	gen := loadGen.Add(1)
-	mempolicy.ApplyLoad()
 
-	succeeded := false
+	beginLoadPolicy()
+	policyOwned := true
 	defer func() {
-		if !succeeded {
-			ApplySteadyMemoryPolicy()
+		if policyOwned {
+			endLoadPolicy()
 		}
 	}()
 
@@ -134,14 +170,18 @@ func Load(path string) error {
 
 	app.ApplySubtitlePattern(subtitlePattern)
 
-	// Keep loadGCPercent=25 through the initial 2s startup burst (listeners bind +
-	// async URLTest/provider healthchecks), then restore steady GOGC=75 and reclaim
+	// Hand off our load-policy ref to the 2s post-load timer so loadGCPercent=25
+	// stays active through the initial 2s startup burst (listeners bind +
+	// async URLTest/provider healthchecks), then restores steady GOGC=75 and reclaims
 	// memory at t=2s, with a second reclaim at t=10s once async bursts settle.
+	postLoadPolicyHeld = true
+	policyOwned = false
+
 	t2 := time.AfterFunc(2*time.Second, func() {
 		loadGcMux.Lock()
 		active := loadGen.Load() == gen
 		if active {
-			ApplySteadyMemoryPolicy()
+			releasePostLoadPolicyLocked()
 		}
 		loadGcMux.Unlock()
 		if active {
@@ -154,21 +194,21 @@ func Load(path string) error {
 		}
 	})
 	postLoadTimers = append(postLoadTimers, t2, t10)
-	succeeded = true
 
 	return nil
 }
 
-func LoadDefault() {
+func LoadDefault() bool {
 	loadGcMux.Lock()
 	defer loadGcMux.Unlock()
 
 	stopPostLoadTimersLocked()
+	releasePostLoadPolicyLocked()
 	loadGen.Add(1)
 	ApplySteadyMemoryPolicy()
 
 	if defaultLoaded.Load() {
-		return
+		return false
 	}
 
 	cfg, err := config.Parse([]byte{})
@@ -180,6 +220,8 @@ func LoadDefault() {
 	geodata.ClearGeoSiteCache()
 	geodata.ClearGeoIPCache()
 	defaultLoaded.Store(true)
+
+	return true
 }
 
 func IsDefaultLoaded() bool {

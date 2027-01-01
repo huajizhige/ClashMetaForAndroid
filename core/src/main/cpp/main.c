@@ -608,8 +608,17 @@ static int open_content_impl(const char *url, char *error, int error_length) {
             strncpy(error, "unknown", error_length - 1);
         } else {
             scoped_string _message = get_string(message);
-
-            strncpy(error, _message, error_length - 1);
+            if (_message == NULL) {
+                if ((*env)->ExceptionCheck(env)) {
+                    (*env)->ExceptionClear(env);
+                }
+                strncpy(error, "unknown", error_length - 1);
+            } else {
+                strncpy(error, _message, error_length - 1);
+            }
+        }
+        if (error_length > 0) {
+            error[error_length - 1] = '\0';
         }
 
         return -1;

@@ -19,22 +19,24 @@ class ConnectionsActivity : BaseActivity<ConnectionsDesign>() {
 
         var lastRefreshMs = 0L
 
-        suspend fun refreshNow(showError: Boolean = false): Boolean {
-            if (!clashRunning) return false
-            lastRefreshMs = SystemClock.elapsedRealtime()
-            val snapshot = try {
-                withClash { queryConnections() }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w("Query connections failed", e)
-                if (showError) {
-                    design.showExceptionToast(e)
+        suspend fun refreshNow(showError: Boolean = false) {
+            if (!clashRunning) return
+            try {
+                val snapshot = try {
+                    withClash { queryConnections() }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w("Query connections failed", e)
+                    if (showError) {
+                        design.showExceptionToast(e)
+                    }
+                    return
                 }
-                return false
+                design.patchSnapshot(snapshot)
+            } finally {
+                lastRefreshMs = SystemClock.elapsedRealtime()
             }
-            design.patchSnapshot(snapshot)
-            return true
         }
 
         val refreshTicker = ticker(1000L)
@@ -108,7 +110,10 @@ class ConnectionsActivity : BaseActivity<ConnectionsDesign>() {
                 }
                 if (activityStarted && design.autoRefresh) {
                     refreshTicker.onReceive {
-                        if (design.autoRefresh && SystemClock.elapsedRealtime() - lastRefreshMs >= 800L) {
+                        if (design.autoRefresh &&
+                            lastRefreshMs > 0L &&
+                            SystemClock.elapsedRealtime() - lastRefreshMs >= 800L
+                        ) {
                             refreshNow(showError = false)
                         }
                     }

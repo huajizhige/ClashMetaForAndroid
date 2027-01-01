@@ -9,22 +9,22 @@ import (
 )
 
 var (
-	markSocketImpl     func(fd int)
-	querySocketUidImpl func(protocol int, source, target string) int
-	hasMarkSocket      atomic.Bool
-	hasQueryUid        atomic.Bool
+	markSocketImpl     atomic.Pointer[func(fd int)]
+	querySocketUidImpl atomic.Pointer[func(protocol int, source, target string) int]
 )
 
 func HasMarkSocket() bool {
-	return hasMarkSocket.Load()
+	return markSocketImpl.Load() != nil
 }
 
 func HasQueryUid() bool {
-	return hasQueryUid.Load()
+	return querySocketUidImpl.Load() != nil
 }
 
 func MarkSocket(fd int) {
-	markSocketImpl(fd)
+	if fn := markSocketImpl.Load(); fn != nil {
+		(*fn)(fd)
+	}
 }
 
 func QuerySocketUid(source, target net.Addr) int {
@@ -43,27 +43,23 @@ func QuerySocketUid(source, target net.Addr) int {
 		return platform.QuerySocketUidFromProcFs(source, target)
 	}
 
-	return querySocketUidImpl(protocol, source.String(), target.String())
+	if fn := querySocketUidImpl.Load(); fn != nil {
+		return (*fn)(protocol, source.String(), target.String())
+	}
+
+	return -1
 }
 
 func ApplyTunContext(markSocket func(fd int), querySocketUid func(int, string, string) int) {
-	hasMark := markSocket != nil
-	hasQuery := querySocketUid != nil
-
-	if !hasMark {
-		markSocket = func(fd int) {}
+	if markSocket != nil {
+		markSocketImpl.Store(&markSocket)
+	} else {
+		markSocketImpl.Store(nil)
 	}
 
-	if !hasQuery {
-		querySocketUid = func(int, string, string) int { return -1 }
+	if querySocketUid != nil {
+		querySocketUidImpl.Store(&querySocketUid)
+	} else {
+		querySocketUidImpl.Store(nil)
 	}
-
-	markSocketImpl = markSocket
-	querySocketUidImpl = querySocketUid
-	hasMarkSocket.Store(hasMark)
-	hasQueryUid.Store(hasQuery)
-}
-
-func init() {
-	ApplyTunContext(nil, nil)
 }

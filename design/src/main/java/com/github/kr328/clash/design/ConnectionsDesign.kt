@@ -80,6 +80,7 @@ class ConnectionsDesign(context: Context) : Design<ConnectionsDesign.Request>(co
     }
 
     private var activeConfirmDialog: AlertDialog? = null
+    private var activeErrorDialog: AlertDialog? = null
     private var activeDetailSheet: DetailSheetHolder? = null
 
     private var allRows: List<ConnectionRow> = emptyList()
@@ -165,7 +166,7 @@ class ConnectionsDesign(context: Context) : Design<ConnectionsDesign.Request>(co
                     val scrolling = newState != RecyclerView.SCROLL_STATE_IDLE
                     if (isUserScrolling == scrolling) return
                     isUserScrolling = scrolling
-                    if (!scrolling) {
+                    if (!scrolling && !cleanedUp) {
                         val pending = pendingScrollUpdate ?: return
                         pendingScrollUpdate = null
                         if (this@ConnectionsDesign.adapter.items === pending.oldItems) {
@@ -180,7 +181,9 @@ class ConnectionsDesign(context: Context) : Design<ConnectionsDesign.Request>(co
         }
 
         binding.searchInput.doAfterTextChanged {
-            query = it?.toString()?.trim().orEmpty()
+            val next = it?.toString()?.trim().orEmpty()
+            if (next == query) return@doAfterTextChanged
+            query = next
             applyFilter()
         }
 
@@ -188,7 +191,8 @@ class ConnectionsDesign(context: Context) : Design<ConnectionsDesign.Request>(co
         updateLiveIndicator()
         renderTotals(ConnectionSnapshot())
 
-        coroutineContext[Job]?.invokeOnCompletion {
+        val lifecycleJob = Job(coroutineContext[Job])
+        lifecycleJob.invokeOnCompletion {
             if (Looper.myLooper() == Looper.getMainLooper()) {
                 cleanup()
             } else {
@@ -215,6 +219,8 @@ class ConnectionsDesign(context: Context) : Design<ConnectionsDesign.Request>(co
             sheet.dialog.dismiss()
         }
         activeDetailSheet = null
+        activeErrorDialog?.dismiss()
+        activeErrorDialog = null
         activeConfirmDialog?.dismiss()
         activeConfirmDialog = null
         allRows = emptyList()
@@ -231,6 +237,7 @@ class ConnectionsDesign(context: Context) : Design<ConnectionsDesign.Request>(co
 
     suspend fun patchSnapshot(snapshot: ConnectionSnapshot) {
         val inputs = withContext(Dispatchers.Main.immediate) {
+            if (cleanedUp) return@withContext null
             val sGen = ++snapshotGeneration
             val fGen = ++filterGeneration
             filterJob?.cancel()
@@ -247,7 +254,7 @@ class ConnectionsDesign(context: Context) : Design<ConnectionsDesign.Request>(co
                 query = query,
                 oldDisplayed = adapter.items,
             )
-        }
+        } ?: return
 
         val computed = withContext(Dispatchers.Default) {
             val counterReset = inputs.prevHasInitial &&
@@ -323,7 +330,7 @@ class ConnectionsDesign(context: Context) : Design<ConnectionsDesign.Request>(co
         }
 
         withContext(Dispatchers.Main.immediate) {
-            if (inputs.snapshotGen != snapshotGeneration) return@withContext
+            if (cleanedUp || inputs.snapshotGen != snapshotGeneration) return@withContext
 
             if (computed.counterReset) {
                 binding.sparklineView.reset()
@@ -373,6 +380,10 @@ class ConnectionsDesign(context: Context) : Design<ConnectionsDesign.Request>(co
         animationsActive = active
         if (!active) {
             binding.sparklineView.cancelAnimations()
+            binding.recyclerView.itemAnimator?.endAnimations()
+            binding.recyclerView.children.forEach { child ->
+                (binding.recyclerView.getChildViewHolder(child) as? ConnectionAdapter.Holder)?.cancelAnimators()
+            }
             activeDetailSheet?.cancelAnimators()
         }
     }
@@ -392,9 +403,10 @@ class ConnectionsDesign(context: Context) : Design<ConnectionsDesign.Request>(co
     }
 
     suspend fun showCloseFeedback(connectionId: String, @StringRes resId: Int) {
-        withContext(Dispatchers.Main) {
+        withContext(Dispatchers.Main.immediate) {
+            if (cleanedUp) return@withContext
             val anchor = activeDetailSheet
-                ?.takeIf { it.connectionId == connectionId }
+                ?.takeIf { it.connectionId == connectionId && it.dialog.isShowing }
                 ?.binding
                 ?.root
             if (anchor != null && anchor.isAttachedToWindow) {
@@ -407,20 +419,28 @@ class ConnectionsDesign(context: Context) : Design<ConnectionsDesign.Request>(co
 
     suspend fun showCloseFeedbackError(connectionId: String, exception: Exception) {
         val message = exception.message ?: "Unknown"
-        withContext(Dispatchers.Main) {
+        withContext(Dispatchers.Main.immediate) {
+            if (cleanedUp) return@withContext
             val anchor = activeDetailSheet
-                ?.takeIf { it.connectionId == connectionId }
+                ?.takeIf { it.connectionId == connectionId && it.dialog.isShowing }
                 ?.binding
                 ?.root
             if (anchor != null && anchor.isAttachedToWindow) {
                 Snackbar.make(anchor, message, Snackbar.LENGTH_LONG)
-                    .setAction(R.string.detail) {
-                        MaterialAlertDialogBuilder(it.context)
+                    .setAction(R.string.detail) { view ->
+                        if (cleanedUp || !isContextAlive) return@setAction
+                        activeErrorDialog?.dismiss()
+                        val dialog = MaterialAlertDialogBuilder(view.context)
                             .setTitle(R.string.error)
                             .setMessage(message)
                             .setCancelable(true)
                             .setPositiveButton(R.string.ok) { _, _ -> }
-                            .show()
+                            .create()
+                        dialog.setOnDismissListener {
+                            if (activeErrorDialog === dialog) activeErrorDialog = null
+                        }
+                        activeErrorDialog = dialog
+                        dialog.show()
                     }
                     .show()
             } else {
@@ -488,7 +508,7 @@ class ConnectionsDesign(context: Context) : Design<ConnectionsDesign.Request>(co
     }
 
     fun requestCloseAll() {
-        if (!isContextAlive || activeConfirmDialog?.isShowing == true) return
+        if (cleanedUp || !isContextAlive || activeConfirmDialog?.isShowing == true) return
         val dialog = MaterialAlertDialogBuilder(context)
             .setTitle(R.string.close_all_connections)
             .setMessage(R.string.close_all_connections_confirm)
@@ -496,11 +516,12 @@ class ConnectionsDesign(context: Context) : Design<ConnectionsDesign.Request>(co
                 requests.trySend(Request.CloseAll)
             }
             .setNegativeButton(R.string.cancel, null)
-            .show()
+            .create()
         dialog.setOnDismissListener {
             if (activeConfirmDialog === dialog) activeConfirmDialog = null
         }
         activeConfirmDialog = dialog
+        dialog.show()
     }
 
     private fun updateLivePillText() {
@@ -547,6 +568,7 @@ class ConnectionsDesign(context: Context) : Design<ConnectionsDesign.Request>(co
     }
 
     private fun applyFilter() {
+        if (cleanedUp) return
         val gen = ++filterGeneration
         filterJob?.cancel()
         val sourceRows = allRows
@@ -557,7 +579,7 @@ class ConnectionsDesign(context: Context) : Design<ConnectionsDesign.Request>(co
             val filtered = filterRows(sourceRows, q)
             val diffResult = ConnectionAdapter.calculateDiff(oldDisplayed, filtered)
             withContext(Dispatchers.Main.immediate) {
-                if (gen != filterGeneration) return@withContext
+                if (cleanedUp || gen != filterGeneration) return@withContext
                 if (isUserScrolling) {
                     pendingScrollUpdate = PendingListUpdate(oldDisplayed, filtered, diffResult)
                 } else if (adapter.items === oldDisplayed) {

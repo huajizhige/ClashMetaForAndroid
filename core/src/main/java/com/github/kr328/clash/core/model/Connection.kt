@@ -24,7 +24,7 @@ data class ConnectionItem(
 ) : Parcelable {
     val displayTarget: String
         get() {
-            val addr = host.ifBlank { destinationIP }
+            val addr = host.trim().ifEmpty { destinationIP.trim() }
             if (addr.isEmpty() || destinationPort <= 0) return addr
             val formattedAddr = if (addr.contains(':') && !addr.startsWith('[')) "[$addr]" else addr
             return "$formattedAddr:$destinationPort"

@@ -8,6 +8,11 @@ on:
       - '**.md'
   workflow_dispatch:
   workflow_call:
+    inputs:
+      ref:
+        description: 'Git ref or SHA to build (defaults to github.sha)'
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -21,10 +26,10 @@ jobs:
     if: github.repository == 'huajizhige/ClashMetaForAndroid'
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout personal mainline
+      - name: Checkout target revision
         uses: actions/checkout@v4
         with:
-          ref: perf/warnings-and-smoothness
+          ref: ${{ inputs.ref || github.sha }}
           fetch-depth: 0
 
       - name: Checkout submodules
@@ -49,7 +54,9 @@ jobs:
         run: |
           cd "$(go env GOROOT)"
           for p in "$GITHUB_WORKSPACE"/.github/patch/*.patch; do
-            [ -f "$p" ] && patch --verbose -p 1 < "$p"
+            if [ -f "$p" ]; then
+              patch --verbose -p 1 < "$p"
+            fi
           done
 
       - name: Cache Go build & modules
@@ -72,17 +79,17 @@ jobs:
         env:
           PERSONAL_KEYSTORE_BASE64: ${{ secrets.PERSONAL_KEYSTORE_BASE64 }}
         run: |
-          if [ -n "$PERSONAL_KEYSTORE_BASE64" ]; then
-            echo "$PERSONAL_KEYSTORE_BASE64" | base64 -d > release.keystore
-            cat > signing.properties <<'EOF'
+          if [ -z "$PERSONAL_KEYSTORE_BASE64" ]; then
+            echo "ERROR: PERSONAL_KEYSTORE_BASE64 secret is missing; refusing to publish unsigned/ephemeral APK." >&2
+            exit 1
+          fi
+          echo "$PERSONAL_KEYSTORE_BASE64" | base64 -d > release.keystore
+          cat > signing.properties <<'EOF'
           keystore.password=android
           key.alias=androiddebugkey
           key.password=android
           EOF
-            echo "Personal release signing configured."
-          else
-            echo "PERSONAL_KEYSTORE_BASE64 not set; falling back to runner debug signing."
-          fi
+          echo "Personal release signing configured."
 
       - name: Run Go & JVM Regression Tests
         run: |
@@ -115,14 +122,28 @@ jobs:
           Signed with consistent personal keystore for direct overwrite-install on existing devices.
           EOF
 
+          shopt -s nullglob
+          APKS=(app/build/outputs/apk/alpha/release/*.apk)
+          if [ "${#APKS[@]}" -eq 0 ]; then
+            echo "ERROR: No alpha release APKs built." >&2
+            exit 1
+          fi
+
           git tag -f "$TAG" HEAD
           git push origin "refs/tags/$TAG" --force
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release edit "$TAG" --title "$TITLE" --notes-file /tmp/release_notes.md --prerelease
-            gh release upload "$TAG" app/build/outputs/apk/alpha/release/*.apk --clobber
+            gh release upload "$TAG" "${APKS[@]}" --clobber
+            CURRENT_NAMES=$(for f in "${APKS[@]}"; do basename "$f"; done)
+            EXISTING_APKS=$(gh release view "$TAG" --json assets --jq '.assets[].name | select(endswith(".apk"))')
+            for old_apk in $EXISTING_APKS; do
+              if ! grep -Fxq "$old_apk" <<< "$CURRENT_NAMES"; then
+                gh release delete-asset "$TAG" "$old_apk" --yes || true
+              fi
+            done
           else
-            gh release create "$TAG" app/build/outputs/apk/alpha/release/*.apk \
+            gh release create "$TAG" "${APKS[@]}" \
               --title "$TITLE" \
               --notes-file /tmp/release_notes.md \
               --prerelease

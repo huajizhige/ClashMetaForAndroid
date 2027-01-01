@@ -187,6 +187,9 @@ class TrafficSparklineView @JvmOverloads constructor(
         allZero = isAllZero
 
         if (isAllZero) {
+            val wasAboveMin = displayScale > MIN_SCALE * 1.001f ||
+                fromScale > MIN_SCALE * 1.001f ||
+                toScale > MIN_SCALE * 1.001f
             scrollAnimator.cancel()
             scrollFraction = 1f
             fromScale = MIN_SCALE
@@ -197,6 +200,9 @@ class TrafficSparklineView @JvmOverloads constructor(
             if (cachedPeakBytes != minBytes) {
                 cachedPeakBytes = minBytes
                 cachedPeakLabel = formatByteSpeed(minBytes)
+                drawnFlatZero = false
+            }
+            if (wasAboveMin) {
                 drawnFlatZero = false
             }
             if (!drawnFlatZero) {

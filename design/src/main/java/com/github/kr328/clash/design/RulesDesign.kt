@@ -59,11 +59,14 @@ class RulesDesign(context: Context) : Design<RulesDesign.Request>(context) {
         }
 
         binding.searchInput.doAfterTextChanged {
-            query = it?.toString()?.trim().orEmpty()
+            val next = it?.toString()?.trim().orEmpty()
+            if (next == query) return@doAfterTextChanged
+            query = next
             applyFilter()
         }
 
-        coroutineContext[Job]?.invokeOnCompletion {
+        val lifecycleJob = Job(coroutineContext[Job])
+        lifecycleJob.invokeOnCompletion {
             if (Looper.myLooper() == Looper.getMainLooper()) {
                 cleanup()
             } else {
@@ -84,6 +87,7 @@ class RulesDesign(context: Context) : Design<RulesDesign.Request>(context) {
 
     suspend fun patchRules(rules: List<RuleInfo>) {
         val inputs = withContext(Dispatchers.Main.immediate) {
+            if (cleanedUp) return@withContext null
             allRules = rules
             val gen = ++filterGeneration
             filterJob?.cancel()
@@ -94,7 +98,7 @@ class RulesDesign(context: Context) : Design<RulesDesign.Request>(context) {
                 query = query,
                 oldDisplayed = adapter.items,
             )
-        }
+        } ?: return
 
         val (filtered, diffResult) = withContext(Dispatchers.Default) {
             val list = filterRules(inputs.rules, inputs.query)
@@ -103,7 +107,7 @@ class RulesDesign(context: Context) : Design<RulesDesign.Request>(context) {
         }
 
         withContext(Dispatchers.Main.immediate) {
-            if (inputs.gen != filterGeneration) return@withContext
+            if (cleanedUp || inputs.gen != filterGeneration) return@withContext
             if (adapter.items === inputs.oldDisplayed) {
                 adapter.applyDiff(filtered, diffResult)
                 binding.emptyView.visibility = if (filtered.isEmpty()) View.VISIBLE else View.GONE
@@ -115,6 +119,7 @@ class RulesDesign(context: Context) : Design<RulesDesign.Request>(context) {
 
     suspend fun rebindRule(index: Int) {
         withContext(Dispatchers.Main.immediate) {
+            if (cleanedUp) return@withContext
             adapter.notifyRuleRebind(index)
         }
     }
@@ -147,6 +152,7 @@ class RulesDesign(context: Context) : Design<RulesDesign.Request>(context) {
     }
 
     private fun applyFilter() {
+        if (cleanedUp) return
         val gen = ++filterGeneration
         filterJob?.cancel()
         val sourceRules = allRules
@@ -157,7 +163,7 @@ class RulesDesign(context: Context) : Design<RulesDesign.Request>(context) {
             val filtered = filterRules(sourceRules, q)
             val diffResult = RuleAdapter.calculateDiff(oldDisplayed, filtered)
             withContext(Dispatchers.Main.immediate) {
-                if (gen != filterGeneration) return@withContext
+                if (cleanedUp || gen != filterGeneration) return@withContext
                 if (adapter.items === oldDisplayed) {
                     adapter.applyDiff(filtered, diffResult)
                     binding.emptyView.visibility = if (filtered.isEmpty()) View.VISIBLE else View.GONE

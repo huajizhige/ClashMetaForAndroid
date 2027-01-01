@@ -7,6 +7,7 @@
 static JavaVM *global_vm;
 
 static jclass c_string;
+static jclass c_oom;
 static jmethodID m_new_string;
 static jmethodID m_get_bytes;
 
@@ -14,6 +15,13 @@ void initialize_jni(JavaVM *vm, JNIEnv *env) {
     global_vm = vm;
 
     c_string = (jclass) new_global(find_class("java/lang/String"));
+    jclass _c_oom = find_class("java/lang/OutOfMemoryError");
+    if (_c_oom != NULL) {
+        c_oom = (jclass) new_global(_c_oom);
+        (*env)->DeleteLocalRef(env, _c_oom);
+    } else if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionClear(env);
+    }
     m_new_string = find_method(c_string, "<init>", "([B)V");
     m_get_bytes = find_method(c_string, "getBytes", "()[B");
 }
@@ -35,6 +43,9 @@ char *jni_get_string(JNIEnv *env, jstring str) {
     char *content = (char *) malloc((size_t) length + 1);
     if (content == NULL) {
         (*env)->DeleteLocalRef(env, array);
+        if (c_oom != NULL) {
+            (*env)->ThrowNew(env, c_oom, "Failed to allocate native string buffer");
+        }
         return NULL;
     }
 

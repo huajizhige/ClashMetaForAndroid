@@ -378,6 +378,7 @@
     <string name="reset_connections_on_network_change_summary">Close active connections when switching networks to prevent stalled sockets</string>
     <string name="connections">Connections</string>
     <string name="rules">Rules</string>
+    <string name="clash_not_running">Clash is not running</string>
     <string name="close_all_connections">Close All Connections</string>
     <string name="close_all_connections_confirm">Close all active proxy connections?</string>
     <string name="close_connection">Close Connection</string>

@@ -36,6 +36,7 @@ jobs:
     outputs:
       changed: ${{ steps.commit.outputs.pushed == 'true' }}
       new_sub: ${{ steps.commit.outputs.new_sub }}
+      build_ref: ${{ steps.commit.outputs.pushed_sha || inputs.target_branch || 'perf/warnings-and-smoothness' }}
     env:
       TARGET_BRANCH: ${{ inputs.target_branch || 'perf/warnings-and-smoothness' }}
       UPSTREAM_REPO: https://github.com/MetaCubeX/ClashMetaForAndroid.git
@@ -133,10 +134,13 @@ jobs:
           git commit -m "chore(core): sync upstream Mihomo kernel (${SUB:0:8})"
           git push origin "HEAD:${TARGET_BRANCH}"
           echo "pushed=true" >> "$GITHUB_OUTPUT"
+          echo "pushed_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "new_sub=${SUB:0:8}" >> "$GITHUB_OUTPUT"
 
   build-release:
     needs: sync-kernel
     if: ${{ needs.sync-kernel.outputs.changed == 'true' || inputs.force_build == true }}
     uses: ./.github/workflows/build-personal-release.yml
+    with:
+      ref: ${{ needs.sync-kernel.outputs.build_ref }}
     secrets: inherit

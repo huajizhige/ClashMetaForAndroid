@@ -35,7 +35,7 @@
             android:layout_weight="1"
             android:orientation="vertical">
 
-            <!-- Top Row: Full untruncated Host:Port + subtle 28dp Close icon -->
+            <!-- Top Row: Full untruncated Host:Port + 36dp Close touch target -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -53,15 +53,16 @@
 
                 <ImageView
                     android:id="@+id/close_view"
-                    android:layout_width="28dp"
-                    android:layout_height="28dp"
+                    android:layout_width="36dp"
+                    android:layout_height="36dp"
                     android:layout_marginStart="6dp"
-                    android:layout_marginTop="-3dp"
+                    android:layout_marginTop="-6dp"
+                    android:layout_marginEnd="-4dp"
                     android:background="?attr/selectableItemBackgroundBorderless"
                     android:clickable="true"
                     android:contentDescription="@string/close_connection"
                     android:focusable="true"
-                    android:padding="5dp"
+                    android:padding="9dp"
                     android:src="@drawable/ic_baseline_close" />
             </LinearLayout>
 
@@ -104,7 +105,7 @@
                 android:textColor="?attr/colorPrimary"
                 android:textSize="12sp" />
 
-            <!-- Traffic Row: Usage icon + cumulative usage left + permanent live speed pill right -->
+            <!-- Row 4: Cumulative usage (full width, single line) -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -125,17 +126,42 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
+                    android:ellipsize="end"
                     android:fontFeatureSettings="tnum"
+                    android:maxLines="1"
                     android:textAppearance="@style/TextAppearance.MaterialComponents.Caption"
                     android:textSize="11sp" />
+            </LinearLayout>
+
+            <!-- Row 5: Separated Download & Upload live speed pills -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="5dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
 
                 <TextView
-                    android:id="@+id/speed_view"
+                    android:id="@+id/speed_down_view"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="sans-serif-medium"
+                    android:fontFeatureSettings="tnum"
+                    android:maxLines="1"
+                    android:paddingStart="7dp"
+                    android:paddingTop="2dp"
+                    android:paddingEnd="7dp"
+                    android:paddingBottom="2dp"
+                    android:textSize="10.5sp" />
+
+                <TextView
+                    android:id="@+id/speed_up_view"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginStart="6dp"
                     android:fontFamily="sans-serif-medium"
                     android:fontFeatureSettings="tnum"
+                    android:maxLines="1"
                     android:paddingStart="7dp"
                     android:paddingTop="2dp"
                     android:paddingEnd="7dp"

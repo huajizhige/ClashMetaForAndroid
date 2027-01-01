@@ -286,6 +286,7 @@
     <string name="reset_connections_on_network_change_summary">切换网络时自动断开旧连接，避免长连接假死卡顿</string>
     <string name="connections">活跃连接</string>
     <string name="rules">分流规则</string>
+    <string name="clash_not_running">Clash 未运行</string>
     <string name="close_all_connections">断开全部连接</string>
     <string name="close_all_connections_confirm">确定要断开当前所有活跃连接吗？</string>
     <string name="close_connection">断开此连接</string>

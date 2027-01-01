@@ -8,7 +8,6 @@ package main
 import "C"
 
 import (
-	"runtime"
 	"runtime/debug"
 
 	"cfa/native/config"
@@ -37,13 +36,11 @@ func coreInit(home, versionName, gitVersion C.c_string, sdkVersion C.int) {
 
 //export reset
 func reset() {
-	wasDefault := config.IsDefaultLoaded()
-	config.LoadDefault()
+	wasReset := config.LoadDefault()
 	tunnel.ResetStatistic()
 	tunnel.CloseAllConnections()
 
-	if !wasDefault {
-		runtime.GC()
+	if wasReset {
 		debug.FreeOSMemory()
 	}
 }

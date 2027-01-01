@@ -17,6 +17,7 @@ import com.github.kr328.clash.design.util.layoutInflater
 import com.github.kr328.clash.design.util.root
 import com.github.kr328.clash.service.store.ServiceStore
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -102,6 +103,8 @@ class AppSettingsDesign(
             category(R.string.service)
 
             var fullUnitsPref: SwitchPreference? = null
+            var dynamicSyncJob: Job? = null
+            var keepAliveSyncJob: Job? = null
 
             switch(
                 value = srvStore::dynamicNotification,
@@ -111,7 +114,8 @@ class AppSettingsDesign(
             ) {
                 enabled = !running
                 listener = OnChangedListener {
-                    launch(Dispatchers.Main) {
+                    dynamicSyncJob?.cancel()
+                    dynamicSyncJob = launch(Dispatchers.Main) {
                         val dynamicEnabled = withContext(Dispatchers.IO) {
                             srvStore.dynamicNotification
                         }
@@ -129,7 +133,8 @@ class AppSettingsDesign(
                 enabled = false
             }
 
-            launch(Dispatchers.Main) {
+            dynamicSyncJob?.cancel()
+            dynamicSyncJob = launch(Dispatchers.Main) {
                 val dynamicEnabled = withContext(Dispatchers.IO) {
                     srvStore.dynamicNotification
                 }
@@ -143,7 +148,8 @@ class AppSettingsDesign(
                 summary = R.string.keep_alive_summary,
             ) {
                 listener = OnChangedListener {
-                    launch(Dispatchers.Main) {
+                    keepAliveSyncJob?.cancel()
+                    keepAliveSyncJob = launch(Dispatchers.Main) {
                         val keepAliveEnabled = withContext(Dispatchers.IO) {
                             srvStore.keepAlive
                         }

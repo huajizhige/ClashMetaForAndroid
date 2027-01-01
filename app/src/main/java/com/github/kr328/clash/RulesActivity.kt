@@ -66,8 +66,9 @@ class RulesActivity : BaseActivity<RulesDesign>() {
                                     if (req.disabled) R.string.rule_disabled else R.string.rule_enabled,
                                     ToastDuration.Short
                                 )
-                                reloadRules()
-                                design.rebindRule(req.index)
+                                if (reloadRules()) {
+                                    design.rebindRule(req.index)
+                                }
                             } else {
                                 design.rebindRule(req.index)
                                 if (!failed) {

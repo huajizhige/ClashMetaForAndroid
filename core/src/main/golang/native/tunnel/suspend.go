@@ -1,7 +1,6 @@
 package tunnel
 
 import (
-	"runtime"
 	"runtime/debug"
 	"sync/atomic"
 	"time"
@@ -23,17 +22,21 @@ var (
 	lastReclaimMono atomic.Int64
 )
 
+func monotonicNow() int64 {
+	elapsed := time.Since(reclaimBootTime)
+	if elapsed < 0 {
+		elapsed = 0
+	}
+	return int64(elapsed) + 1
+}
+
 // ReclaimMemory asynchronously runs a GC cycle and returns freed heap spans
 // to the OS via MADV_DONTNEED. Concurrent requests are always coalesced via
 // reclaimInFlight; when minInterval > 0, overly frequent requests within
 // minInterval are skipped using Go's monotonic clock.
 func ReclaimMemory(reason string, minInterval time.Duration) {
-	elapsed := time.Since(reclaimBootTime)
-	if elapsed < 0 {
-		elapsed = 0
-	}
-	nowMono := int64(elapsed) + 1
 	if minInterval > 0 {
+		nowMono := monotonicNow()
 		last := lastReclaimMono.Load()
 		if last > 0 && nowMono >= last && nowMono-last < int64(minInterval) {
 			return
@@ -42,12 +45,19 @@ func ReclaimMemory(reason string, minInterval time.Duration) {
 	if !reclaimInFlight.CompareAndSwap(false, true) {
 		return
 	}
+	nowMono := monotonicNow()
+	if minInterval > 0 {
+		last := lastReclaimMono.Load()
+		if last > 0 && nowMono >= last && nowMono-last < int64(minInterval) {
+			reclaimInFlight.Store(false)
+			return
+		}
+	}
 	lastReclaimMono.Store(nowMono)
 
 	go func() {
 		defer reclaimInFlight.Store(false)
 		log.Infoln("[APP] reclaim memory (%s)", reason)
-		runtime.GC()
 		debug.FreeOSMemory()
 	}()
 }

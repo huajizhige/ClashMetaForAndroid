@@ -22,8 +22,10 @@ class NotificationFormatTest {
         assertEquals("512B", DynamicNotificationModule.compactHeader("512 Bytes", fullUnit = false))
 
         // Production Traffic.kt IEC units: KiB / MiB / GiB
+        assertEquals("0KB", DynamicNotificationModule.compactHeader("0.00 KiB", fullUnit = true))
         assertEquals("1.5KB", DynamicNotificationModule.compactHeader("1.50 KiB", fullUnit = true))
         assertEquals("5KB", DynamicNotificationModule.compactHeader("5.00 KiB", fullUnit = true))
+        assertEquals("10KB", DynamicNotificationModule.compactHeader("10.00 KiB", fullUnit = true))
         assertEquals("12KB", DynamicNotificationModule.compactHeader("12.34 KiB", fullUnit = true))
         assertEquals("9MB", DynamicNotificationModule.compactHeader("9.05 MiB", fullUnit = true))
         assertEquals("9.1MB", DynamicNotificationModule.compactHeader("9.15 MiB", fullUnit = true))
@@ -33,8 +35,10 @@ class NotificationFormatTest {
         assertEquals("15GB", DynamicNotificationModule.compactHeader("15.90 GiB", fullUnit = true))
 
         // Compact units: K / M / G
+        assertEquals("0K", DynamicNotificationModule.compactHeader("0.00 KiB", fullUnit = false))
         assertEquals("1.5K", DynamicNotificationModule.compactHeader("1.50 KiB", fullUnit = false))
         assertEquals("5K", DynamicNotificationModule.compactHeader("5.00 KiB", fullUnit = false))
+        assertEquals("10K", DynamicNotificationModule.compactHeader("10.00 KiB", fullUnit = false))
         assertEquals("9M", DynamicNotificationModule.compactHeader("9.05 MiB", fullUnit = false))
         assertEquals("9.1M", DynamicNotificationModule.compactHeader("9.15 MiB", fullUnit = false))
         assertEquals("9.4M", DynamicNotificationModule.compactHeader("9.45 MiB", fullUnit = false))
@@ -46,8 +50,16 @@ class NotificationFormatTest {
         assertEquals("12M", DynamicNotificationModule.compactHeader("12,34 MiB", fullUnit = false))
         assertEquals("9MB", DynamicNotificationModule.compactHeader("9,05 MiB", fullUnit = true))
         assertEquals("9M", DynamicNotificationModule.compactHeader("9,05 MiB", fullUnit = false))
+        assertEquals("9,1MB", DynamicNotificationModule.compactHeader("9,15 MiB", fullUnit = true))
+        assertEquals("9,1M", DynamicNotificationModule.compactHeader("9,15 MiB", fullUnit = false))
         assertEquals("1GB", DynamicNotificationModule.compactHeader("1,00 GiB", fullUnit = true))
         assertEquals("1G", DynamicNotificationModule.compactHeader("1,00 GiB", fullUnit = false))
+
+        // Malformed / edge inputs return unchanged without throwing
+        assertEquals("", DynamicNotificationModule.compactHeader("", fullUnit = true))
+        assertEquals("invalid", DynamicNotificationModule.compactHeader("invalid", fullUnit = true))
+        assertEquals("123 ", DynamicNotificationModule.compactHeader("123 ", fullUnit = true))
+        assertEquals(" KiB", DynamicNotificationModule.compactHeader(" KiB", fullUnit = false))
 
         // End-to-end with Traffic.kt encoding (type 1=KiB, 2=MiB, 3=GiB in top 2 bits of 32-bit half)
         val down512KiB = (1L shl 30) or 512L // 512 hundredths = 5.12 KiB

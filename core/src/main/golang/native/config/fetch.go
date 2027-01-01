@@ -9,14 +9,12 @@ import (
 	U "net/url"
 	"os"
 	P "path"
-	"runtime"
 	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
 
 	"cfa/native/app"
-	"cfa/native/mempolicy"
 
 	"github.com/metacubex/mihomo/adapter/provider"
 	clashHttp "github.com/metacubex/mihomo/component/http"
@@ -185,18 +183,13 @@ func FetchAndValid(
 	var rawCfg *config.RawConfig
 	defer func() {
 		rawCfg = nil
-		runtime.GC()
 		debug.FreeOSMemory()
 	}()
 
 	var err error
 	func() {
-		loadGcMux.Lock()
-		mempolicy.ApplyLoad()
-		defer func() {
-			ApplySteadyMemoryPolicy()
-			loadGcMux.Unlock()
-		}()
+		beginLoadPolicy()
+		defer endLoadPolicy()
 		rawCfg, err = UnmarshalAndPatch(path)
 	}()
 	if err != nil {
@@ -266,12 +259,10 @@ func FetchAndValid(
 
 	var parseErr error
 	func() {
-		loadGcMux.Lock()
-		mempolicy.ApplyLoad()
+		beginLoadPolicy()
 		defer func() {
 			rawCfg = nil
-			ApplySteadyMemoryPolicy()
-			loadGcMux.Unlock()
+			endLoadPolicy()
 		}()
 
 		cfg, err := Parse(rawCfg)

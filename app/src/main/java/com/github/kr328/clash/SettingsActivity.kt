@@ -32,7 +32,7 @@ class SettingsActivity : BaseActivity<SettingsDesign>() {
                             if (clashRunning) {
                                 startActivitySafe(RulesActivity::class.intent)
                             } else {
-                                design.showToast(DesignR.string.unavailable, ToastDuration.Short)
+                                design.showToast(DesignR.string.clash_not_running, ToastDuration.Short)
                             }
                         }
                     }

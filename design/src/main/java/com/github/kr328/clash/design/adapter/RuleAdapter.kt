@@ -90,6 +90,7 @@ class RuleAdapter(
             "#${item.index + 1} ${item.type}, ${item.payload}"
         }
         holder.payloadView.text = title
+        holder.enableSwitch.contentDescription = title
         bindMetaText(holder, item)
         bindDisabledState(holder, item)
 

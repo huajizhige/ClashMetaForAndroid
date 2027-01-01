@@ -11,11 +11,12 @@ import (
 const fdProbeIntervalNs = int64(250 * time.Millisecond)
 
 var (
-	nullFd          int
-	maxFdCount      int
-	highWaterFd     int
-	lastProbeUnixNs atomic.Int64
-	lastObservedFd  atomic.Int64
+	nullFd         int
+	maxFdCount     int
+	highWaterFd    int
+	probeBoot      = time.Now()
+	lastProbeMono  atomic.Int64
+	lastObservedFd atomic.Int64
 )
 
 func init() {
@@ -41,8 +42,13 @@ func init() {
 func ShouldBlockConnection() bool {
 	// Skip per-dial dup/close syscalls while comfortably below the FD high-water mark,
 	// re-probing every 250ms (and on every dial once above half the limit).
-	now := time.Now().UnixNano()
-	if int(lastObservedFd.Load()) < highWaterFd && now-lastProbeUnixNs.Load() < fdProbeIntervalNs {
+	elapsed := time.Since(probeBoot)
+	if elapsed < 0 {
+		elapsed = 0
+	}
+	nowMono := int64(elapsed) + 1
+	last := lastProbeMono.Load()
+	if int(lastObservedFd.Load()) < highWaterFd && last > 0 && nowMono >= last && nowMono-last < fdProbeIntervalNs {
 		return false
 	}
 
@@ -54,7 +60,7 @@ func ShouldBlockConnection() bool {
 	_ = syscall.Close(fd)
 
 	lastObservedFd.Store(int64(fd))
-	lastProbeUnixNs.Store(now)
+	lastProbeMono.Store(nowMono)
 
 	return fd > maxFdCount
 }

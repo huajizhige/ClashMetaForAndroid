@@ -56,6 +56,9 @@ class ConnectionAdapter(
     private val idleBarColor = if (isDarkSurface) 0xFF333D4F.toInt() else 0xFFD0D9E8.toInt()
     private val mutedBadgeTextColor = if (isDarkSurface) 0xFF94A3B8.toInt() else 0xFF64748B.toInt()
     private val closeIconColor = if (isDarkSurface) 0xFF7B899E.toInt() else 0xFF8A96A8.toInt()
+    private val activeDownPillBg = ColorUtils.setAlphaComponent(activeDownloadColor, if (isDarkSurface) 38 else 24)
+    private val activeUpPillBg = ColorUtils.setAlphaComponent(activeUploadColor, if (isDarkSurface) 38 else 24)
+    private val idlePillBg = ColorUtils.setAlphaComponent(mutedBadgeTextColor, if (isDarkSurface) 34 else 22)
 
     private val argbEvaluator = ArgbEvaluator()
     private val stableIds = HashMap<String, Long>()
@@ -77,7 +80,8 @@ class ConnectionAdapter(
         val chainView: TextView = root.findViewById(R.id.chain_view)
         val usageIconView: ImageView = root.findViewById(R.id.usage_icon_view)
         val trafficView: TextView = root.findViewById(R.id.traffic_view)
-        val speedView: TextView = root.findViewById(R.id.speed_view)
+        val speedDownView: TextView = root.findViewById(R.id.speed_down_view)
+        val speedUpView: TextView = root.findViewById(R.id.speed_up_view)
         val closeView: ImageView = root.findViewById(R.id.close_view)
 
         val activityBarDrawable = GradientDrawable().apply {
@@ -91,7 +95,12 @@ class ConnectionAdapter(
             cornerRadius = density * 6f
         }
 
-        val speedPillDrawable = GradientDrawable().apply {
+        val downSpeedPillDrawable = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = density * 8f
+        }
+
+        val upSpeedPillDrawable = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = density * 8f
         }
@@ -101,19 +110,27 @@ class ConnectionAdapter(
         var currentBarColor: Int = initialBarColor
         var targetBarColor: Int = initialBarColor
         var barColorAnimator: ValueAnimator? = null
-        var lastSpeedPillColor: Int = 0
-        var lastSpeedPillBgAlpha: Int = -1
-        var lastCloseClickMs: Long = 0L
+        var lastDownActive: Int = -1
+        var lastUpActive: Int = -1
+        var lastDownSpeed: Long = -1L
+        var lastUpSpeed: Long = -1L
+        var lastDownloadBytes: Long = -1L
+        var lastUploadBytes: Long = -1L
+        var lastCloseClickId: String? = null
+        var lastCloseClickElapsedMs: Long = 0L
 
         init {
             activityBar.background = activityBarDrawable
             protocolBadgeView.background = protocolBadgeDrawable
-            speedView.background = speedPillDrawable
+            speedDownView.background = downSpeedPillDrawable
+            speedUpView.background = upSpeedPillDrawable
         }
 
         fun cancelAnimators() {
             barColorAnimator?.cancel()
             barColorAnimator = null
+            currentBarColor = targetBarColor
+            activityBarDrawable.setColor(targetBarColor)
         }
     }
 
@@ -185,10 +202,16 @@ class ConnectionAdapter(
             holder.current?.let(onClick)
         }
         holder.closeView.setOnClickListener {
-            val now = SystemClock.uptimeMillis()
-            if (now - holder.lastCloseClickMs < CLOSE_CLICK_DEBOUNCE_MS) return@setOnClickListener
-            holder.lastCloseClickMs = now
-            holder.current?.item?.let(onClose)
+            val item = holder.current?.item ?: return@setOnClickListener
+            val now = SystemClock.elapsedRealtime()
+            if (holder.lastCloseClickId == item.id &&
+                now - holder.lastCloseClickElapsedMs < CLOSE_CLICK_DEBOUNCE_MS
+            ) {
+                return@setOnClickListener
+            }
+            holder.lastCloseClickId = item.id
+            holder.lastCloseClickElapsedMs = now
+            onClose(item)
         }
         return holder
     }
@@ -212,7 +235,6 @@ class ConnectionAdapter(
         if (!sameItem) {
             holder.cancelAnimators()
             holder.boundId = item.id
-            holder.lastCloseClickMs = 0L
         }
         holder.current = row
 
@@ -267,35 +289,49 @@ class ConnectionAdapter(
         animateTransitions: Boolean,
     ) {
         val item = row.item
-        holder.trafficView.text =
-            "$cumulativeLabel ↓\u00A0${formatByteSize(item.download)} ↑\u00A0${formatByteSize(item.upload)}"
+        if (holder.lastDownloadBytes != item.download || holder.lastUploadBytes != item.upload) {
+            holder.lastDownloadBytes = item.download
+            holder.lastUploadBytes = item.upload
+            holder.trafficView.text =
+                "$cumulativeLabel ↓\u00A0${formatByteSize(item.download)} ↑\u00A0${formatByteSize(item.upload)}"
+        }
 
-        val hasUp = row.upSpeed > 0L
         val hasDown = row.downSpeed > 0L
-        val hasLiveSpeed = hasUp || hasDown
+        val hasUp = row.upSpeed > 0L
+        val hasLiveSpeed = hasDown || hasUp
         val accentColor = if (row.upSpeed > row.downSpeed) activeUploadColor else activeDownloadColor
         val desiredBarColor = if (hasLiveSpeed) accentColor else idleBarColor
 
         transitionBarColor(holder, desiredBarColor, animateTransitions)
 
-        val pillColor = if (hasLiveSpeed) accentColor else mutedBadgeTextColor
-        val pillBgAlpha = if (hasLiveSpeed) {
-            if (isDarkSurface) 38 else 24
-        } else {
-            if (isDarkSurface) 34 else 22
+        val downState = if (hasDown) 1 else 0
+        if (holder.lastDownActive != downState) {
+            holder.lastDownActive = downState
+            holder.downSpeedPillDrawable.setColor(if (hasDown) activeDownPillBg else idlePillBg)
+            holder.speedDownView.setTextColor(if (hasDown) activeDownloadColor else mutedBadgeTextColor)
         }
-        if (holder.lastSpeedPillColor != pillColor || holder.lastSpeedPillBgAlpha != pillBgAlpha) {
-            holder.lastSpeedPillColor = pillColor
-            holder.lastSpeedPillBgAlpha = pillBgAlpha
-            holder.speedPillDrawable.setColor(ColorUtils.setAlphaComponent(pillColor, pillBgAlpha))
-            holder.speedView.setTextColor(pillColor)
+        if (holder.lastDownSpeed != row.downSpeed) {
+            holder.lastDownSpeed = row.downSpeed
+            holder.speedDownView.text = if (hasDown) {
+                "↓ ${formatByteSpeed(row.downSpeed)}"
+            } else {
+                IDLE_DOWN_SPEED_TEXT
+            }
         }
 
-        holder.speedView.text = when {
-            hasDown && hasUp -> "↓ ${formatByteSpeed(row.downSpeed)} ↑ ${formatByteSpeed(row.upSpeed)}"
-            hasDown -> "↓ ${formatByteSpeed(row.downSpeed)}"
-            hasUp -> "↑ ${formatByteSpeed(row.upSpeed)}"
-            else -> IDLE_SPEED_TEXT
+        val upState = if (hasUp) 1 else 0
+        if (holder.lastUpActive != upState) {
+            holder.lastUpActive = upState
+            holder.upSpeedPillDrawable.setColor(if (hasUp) activeUpPillBg else idlePillBg)
+            holder.speedUpView.setTextColor(if (hasUp) activeUploadColor else mutedBadgeTextColor)
+        }
+        if (holder.lastUpSpeed != row.upSpeed) {
+            holder.lastUpSpeed = row.upSpeed
+            holder.speedUpView.text = if (hasUp) {
+                "↑ ${formatByteSpeed(row.upSpeed)}"
+            } else {
+                IDLE_UP_SPEED_TEXT
+            }
         }
     }
 
@@ -327,8 +363,6 @@ class ConnectionAdapter(
 
     override fun onViewDetachedFromWindow(holder: Holder) {
         holder.cancelAnimators()
-        holder.currentBarColor = holder.targetBarColor
-        holder.activityBarDrawable.setColor(holder.targetBarColor)
         super.onViewDetachedFromWindow(holder)
     }
 
@@ -336,9 +370,14 @@ class ConnectionAdapter(
         holder.cancelAnimators()
         holder.current = null
         holder.boundId = null
-        holder.lastSpeedPillColor = 0
-        holder.lastSpeedPillBgAlpha = -1
-        holder.lastCloseClickMs = 0L
+        holder.lastDownActive = -1
+        holder.lastUpActive = -1
+        holder.lastDownSpeed = -1L
+        holder.lastUpSpeed = -1L
+        holder.lastDownloadBytes = -1L
+        holder.lastUploadBytes = -1L
+        holder.lastCloseClickId = null
+        holder.lastCloseClickElapsedMs = 0L
         super.onViewRecycled(holder)
     }
 
@@ -378,7 +417,8 @@ class ConnectionAdapter(
 
     companion object {
         const val PAYLOAD_TRAFFIC_ONLY = "TRAFFIC_ONLY"
-        private const val IDLE_SPEED_TEXT = "↓ 0 B/s ↑ 0 B/s"
+        private const val IDLE_DOWN_SPEED_TEXT = "↓ 0 B/s"
+        private const val IDLE_UP_SPEED_TEXT = "↑ 0 B/s"
         private const val CLOSE_CLICK_DEBOUNCE_MS = 500L
 
         fun calculateDiff(

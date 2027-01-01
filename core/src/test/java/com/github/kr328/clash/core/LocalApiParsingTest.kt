@@ -3,11 +3,15 @@ package com.github.kr328.clash.core
 import com.github.kr328.clash.core.bridge.ClashException
 import com.github.kr328.clash.core.bridge.LocalApiResponse
 import com.github.kr328.clash.core.model.ConnectionItem
+import com.github.kr328.clash.core.util.trafficDownload
+import com.github.kr328.clash.core.util.trafficTotal
+import com.github.kr328.clash.core.util.trafficUpload
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import java.util.Locale
 
 class LocalApiParsingTest {
     @Test
@@ -107,8 +111,15 @@ class LocalApiParsingTest {
         assertEquals(utc, minus5)
 
         assertEquals(utc + 500L, Clash.parseRfc3339ToEpochMillis("2027-01-01T05:30:00.5Z"))
+        assertEquals(utc + 50L, Clash.parseRfc3339ToEpochMillis("2027-01-01T05:30:00.05Z"))
+        assertEquals(utc + 5L, Clash.parseRfc3339ToEpochMillis("2027-01-01T05:30:00.005Z"))
         assertEquals(utc + 123L, Clash.parseRfc3339ToEpochMillis("2027-01-01T05:30:00.123Z"))
         assertEquals(utc + 123L, Clash.parseRfc3339ToEpochMillis("2027-01-01T05:30:00.123987654Z"))
+
+        // Pre-1970 epoch timestamps
+        assertEquals(-1_000L, Clash.parseRfc3339ToEpochMillis("1969-12-31T23:59:59Z"))
+        assertEquals(-500L, Clash.parseRfc3339ToEpochMillis("1969-12-31T23:59:59.500Z"))
+        assertEquals(-86_400_000L, Clash.parseRfc3339ToEpochMillis("1969-12-31T00:00:00Z"))
 
         val leap = Clash.parseRfc3339ToEpochMillis("2024-02-29T23:59:59.999Z")
         val nextDay = Clash.parseRfc3339ToEpochMillis("2024-03-01T00:00:00Z")
@@ -239,6 +250,10 @@ class LocalApiParsingTest {
     fun connectionItemDisplayHelpersHandleEdgeCases() {
         assertEquals("", ConnectionItem(host = "", destinationIP = "", destinationPort = 443).displayTarget)
         assertEquals("", ConnectionItem(host = "   ", destinationIP = "", destinationPort = 443).displayTarget)
+        assertEquals("", ConnectionItem(host = "", destinationIP = "   ", destinationPort = 443).displayTarget)
+        assertEquals("", ConnectionItem(host = "  ", destinationIP = "\t ", destinationPort = 443).displayTarget)
+        assertEquals("example.com:443", ConnectionItem(host = " example.com ", destinationIP = "1.1.1.1", destinationPort = 443).displayTarget)
+        assertEquals("1.1.1.1:53", ConnectionItem(host = "   ", destinationIP = " 1.1.1.1 ", destinationPort = 53).displayTarget)
         assertEquals("example.com", ConnectionItem(host = "example.com", destinationPort = 0).displayTarget)
         assertEquals("example.com", ConnectionItem(host = "example.com", destinationPort = -1).displayTarget)
         assertEquals("[2001:db8::1]:443", ConnectionItem(destinationIP = "2001:db8::1", destinationPort = 443).displayTarget)
@@ -247,6 +262,30 @@ class LocalApiParsingTest {
         assertEquals("NodeA → Proxy", ConnectionItem(chains = listOf("Proxy", "NodeA")).displayChain)
         assertEquals("Match", ConnectionItem(rule = "Match", rulePayload = "").displayRule)
         assertEquals("DomainSuffix (example.com)", ConnectionItem(rule = "DomainSuffix", rulePayload = "example.com").displayRule)
+    }
+
+    @Test
+    fun trafficFormattingAlwaysUsesAsciiDecimalPoint() {
+        val originalLocale = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.FRANCE)
+            val downBytes = 512L
+            val upKiB = (1L shl 30) or 105L // 1.05 KiB
+            val packedSmall = (upKiB shl 32) or downBytes
+            assertEquals("512 Bytes", packedSmall.trafficDownload())
+            assertEquals("1.05 KiB", packedSmall.trafficUpload())
+
+            val downMiB = (2L shl 30) or 1234L // 12.34 MiB
+            val upGiB = (3L shl 30) or 205L // 2.05 GiB
+            val packedLarge = (upGiB shl 32) or downMiB
+            assertEquals("12.34 MiB", packedLarge.trafficDownload())
+            assertEquals("2.05 GiB", packedLarge.trafficUpload())
+            assertTrue(packedLarge.trafficTotal().endsWith(" GiB"))
+            assertTrue(packedLarge.trafficTotal().contains('.'))
+            assertFalse(packedLarge.trafficTotal().contains(','))
+        } finally {
+            Locale.setDefault(originalLocale)
+        }
     }
 
     @Test
