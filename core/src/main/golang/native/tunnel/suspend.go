@@ -15,25 +15,34 @@ const (
 )
 
 var (
+	// reclaimBootTime anchors Go's monotonic clock so cooldown checks are
+	// immune to NTP / NITZ / manual wall-clock jumps.
+	reclaimBootTime = time.Now()
 	reclaimInFlight atomic.Bool
-	lastReclaimUnix atomic.Int64
+	// Monotonic nanoseconds since reclaimBootTime + 1 (0 means never reclaimed).
+	lastReclaimMono atomic.Int64
 )
 
 // ReclaimMemory asynchronously runs a GC cycle and returns freed heap spans
-// to the OS via MADV_DONTNEED. Concurrent or overly frequent requests within
-// minInterval are coalesced to avoid CPU/battery waste.
+// to the OS via MADV_DONTNEED. Concurrent requests are always coalesced via
+// reclaimInFlight; when minInterval > 0, overly frequent requests within
+// minInterval are skipped using Go's monotonic clock.
 func ReclaimMemory(reason string, minInterval time.Duration) {
-	now := time.Now().UnixNano()
+	elapsed := time.Since(reclaimBootTime)
+	if elapsed < 0 {
+		elapsed = 0
+	}
+	nowMono := int64(elapsed) + 1
 	if minInterval > 0 {
-		last := lastReclaimUnix.Load()
-		if last > 0 && now-last < int64(minInterval) {
+		last := lastReclaimMono.Load()
+		if last > 0 && nowMono >= last && nowMono-last < int64(minInterval) {
 			return
 		}
 	}
 	if !reclaimInFlight.CompareAndSwap(false, true) {
 		return
 	}
-	lastReclaimUnix.Store(now)
+	lastReclaimMono.Store(nowMono)
 
 	go func() {
 		defer reclaimInFlight.Store(false)

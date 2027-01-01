@@ -1,7 +1,11 @@
 package com.github.kr328.clash.design
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.view.View
+import android.view.inputmethod.InputMethodManager
+import androidx.core.content.getSystemService
 import androidx.core.widget.doAfterTextChanged
 import androidx.recyclerview.widget.DividerItemDecoration
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -33,6 +37,7 @@ class RulesDesign(context: Context) : Design<RulesDesign.Request>(context) {
     private var query: String = ""
     private var filterGeneration: Long = 0L
     private var filterJob: Job? = null
+    private var cleanedUp: Boolean = false
 
     private val adapter = RuleAdapter(context) { item, disabled ->
         requests.trySend(Request.SetDisabled(item.index, disabled))
@@ -59,14 +64,22 @@ class RulesDesign(context: Context) : Design<RulesDesign.Request>(context) {
         }
 
         coroutineContext[Job]?.invokeOnCompletion {
-            binding.root.post {
-                filterJob?.cancel()
-                filterJob = null
-                allRules = emptyList()
-                binding.recyclerView.adapter = null
-                adapter.clear()
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                cleanup()
+            } else {
+                Handler(Looper.getMainLooper()).post { cleanup() }
             }
         }
+    }
+
+    private fun cleanup() {
+        if (cleanedUp) return
+        cleanedUp = true
+        filterJob?.cancel()
+        filterJob = null
+        allRules = emptyList()
+        binding.recyclerView.adapter = null
+        adapter.clear()
     }
 
     suspend fun patchRules(rules: List<RuleInfo>) {
@@ -100,15 +113,18 @@ class RulesDesign(context: Context) : Design<RulesDesign.Request>(context) {
         }
     }
 
-    suspend fun rebindRules() {
+    suspend fun rebindRule(index: Int) {
         withContext(Dispatchers.Main.immediate) {
-            adapter.notifyStateRebind()
+            adapter.notifyRuleRebind(index)
         }
     }
 
     fun toggleSearch() {
         val visible = binding.searchInput.visibility == View.VISIBLE
         if (visible) {
+            binding.searchInput.clearFocus()
+            context.getSystemService<InputMethodManager>()
+                ?.hideSoftInputFromWindow(binding.searchInput.windowToken, 0)
             binding.searchInput.setText("")
             binding.searchInput.visibility = View.GONE
         } else {

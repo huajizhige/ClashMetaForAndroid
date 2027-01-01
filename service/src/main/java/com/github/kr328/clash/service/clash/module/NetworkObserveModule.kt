@@ -10,6 +10,7 @@ import com.github.kr328.clash.common.log.Log
 import com.github.kr328.clash.core.Clash
 import com.github.kr328.clash.service.store.ServiceStore
 import com.github.kr328.clash.service.util.asSocketAddressText
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -261,17 +262,37 @@ class NetworkObserveModule(service: Service) : Module<Network?>(service) {
         return transportScore + unvalidatedPenalty + losingPenalty
     }
 
+    private fun selectBestEntry(
+        entries: Sequence<Map.Entry<Network, NetworkInfo>>,
+        nowElapsedMs: Long,
+        preferred: Network?,
+    ): Map.Entry<Network, NetworkInfo>? {
+        return entries.minWithOrNull(
+            compareBy<Map.Entry<Network, NetworkInfo>>(
+                { networkToInt(it, nowElapsedMs) },
+                { if (it.key == preferred) 0 else 1 },
+                { it.key.toString() },
+            )
+        )
+    }
+
     private fun bestNetwork(nowElapsedMs: Long): Network? {
-        return networkInfos.asSequence().minByOrNull { networkToInt(it, nowElapsedMs) }?.key
+        return selectBestEntry(
+            entries = networkInfos.asSequence(),
+            nowElapsedMs = nowElapsedMs,
+            preferred = lastEmittedNetwork ?: curBestNetwork,
+        )?.key
     }
 
     private fun updateNetworkState() {
         synchronized(stateLock) {
             val now = SystemClock.elapsedRealtime()
 
-            val bestWithDns = networkInfos.asSequence()
-                .filter { it.value.dnsList.isNotEmpty() }
-                .minByOrNull { networkToInt(it, now) }
+            val bestWithDns = selectBestEntry(
+                entries = networkInfos.asSequence().filter { it.value.dnsList.isNotEmpty() },
+                nowElapsedMs = now,
+                preferred = curBestNetwork,
+            )
 
             if (bestWithDns == null) {
                 curBestNetwork = null
@@ -324,9 +345,11 @@ class NetworkObserveModule(service: Service) : Module<Network?>(service) {
     }
 
     private fun evaluateHandoffLocked(now: Long) {
-        val bestWithIdentity = networkInfos.asSequence()
-            .filter { it.value.identity?.hasRoutableAddress() == true }
-            .minByOrNull { networkToInt(it, now) }
+        val bestWithIdentity = selectBestEntry(
+            entries = networkInfos.asSequence().filter { it.value.identity?.hasRoutableAddress() == true },
+            nowElapsedMs = now,
+            preferred = lastStableIdentity?.network ?: lastEmittedNetwork,
+        )
 
         if (bestWithIdentity == null) {
             if (lastStableIdentity != null && offlineSinceElapsedMs == 0L) {
@@ -542,16 +565,22 @@ class NetworkObserveModule(service: Service) : Module<Network?>(service) {
         // while guaranteeing notifyDnsChanged always completes before notifyNetworkChanged.
         val coreNotifyJob = launch(Dispatchers.IO) {
             for (event in coreNotifications) {
-                when (event) {
-                    is CoreNotification.DnsChanged -> {
-                        Clash.notifyDnsChanged(event.dnsList)
+                try {
+                    when (event) {
+                        is CoreNotification.DnsChanged -> {
+                            Clash.notifyDnsChanged(event.dnsList)
+                        }
+                        is CoreNotification.NetworkChanged -> {
+                            Clash.notifyNetworkChanged(
+                                resetConnections = event.resetConnections && serviceStore.resetConnectionsOnNetworkChange,
+                                minAgeMs = event.minAgeMs
+                            )
+                        }
                     }
-                    is CoreNotification.NetworkChanged -> {
-                        Clash.notifyNetworkChanged(
-                            resetConnections = event.resetConnections && serviceStore.resetConnectionsOnNetworkChange,
-                            minAgeMs = event.minAgeMs
-                        )
-                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w("NetworkObserve core notification failed", e)
                 }
             }
         }

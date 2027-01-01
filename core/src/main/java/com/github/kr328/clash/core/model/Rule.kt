@@ -4,9 +4,7 @@ import android.os.Parcel
 import android.os.Parcelable
 import com.github.kr328.clash.common.util.createListFromParcelSlice
 import com.github.kr328.clash.common.util.writeToParcelSlice
-import kotlinx.serialization.Serializable
 
-@Serializable
 data class RuleInfo(
     val index: Int = 0,
     val type: String = "",
@@ -46,7 +44,6 @@ data class RuleInfo(
     }
 }
 
-@Serializable
 data class RuleList(
     val rules: List<RuleInfo> = emptyList(),
 ) : Parcelable {

@@ -24,7 +24,7 @@ import kotlin.math.roundToLong
  *
  * On Android 9+ (API 28+, Skia HWUI), renders the smooth cubic Bezier curve and vertical gradient
  * fill using pre-allocated GPU vertex strips (`drawVertices`) and line segments (`drawLines`)
- * instead of mutating `Path` objects every 500ms. This avoids Skia's software path-mask texture
+ * instead of mutating `Path` objects every 1000ms. This avoids Skia's software path-mask texture
  * cache growing by tens of megabytes during live monitoring while keeping identical visuals.
  * On Android 5.0–8.1 (API 21–27), falls back to the classic `Path` + `LinearGradient` pipeline
  * for full compatibility with legacy HWUI.
@@ -186,12 +186,13 @@ class TrafficSparklineView @JvmOverloads constructor(
         val isAllZero = rawMax == 0f
         allZero = isAllZero
 
-        if (isAllZero && displayScale <= MIN_SCALE * 1.001f) {
+        if (isAllZero) {
             scrollAnimator.cancel()
             scrollFraction = 1f
             fromScale = MIN_SCALE
             toScale = MIN_SCALE
             displayScale = MIN_SCALE
+            pathsDirty = true
             val minBytes = MIN_SCALE.toLong()
             if (cachedPeakBytes != minBytes) {
                 cachedPeakBytes = minBytes
@@ -278,8 +279,8 @@ class TrafficSparklineView @JvmOverloads constructor(
         pathsDirty = true
         if (w <= 0 || h <= 0) return
 
-        val leftX = paddingStart.toFloat()
-        val rightX = (w - paddingEnd - padEnd).coerceAtLeast(leftX + 1f)
+        val leftX = paddingLeft.toFloat()
+        val rightX = (w - paddingRight - padEnd).coerceAtLeast(leftX + 1f)
         val topY = padTop
         val bottomY = (h - padBottom).coerceAtLeast(topY + 1f)
         val midY = topY + (bottomY - topY) * 0.5f
@@ -335,6 +336,13 @@ class TrafficSparklineView @JvmOverloads constructor(
                 Color.TRANSPARENT,
                 Shader.TileMode.CLAMP,
             )
+        }
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if (visibility != VISIBLE) {
+            cancelAnimations()
         }
     }
 

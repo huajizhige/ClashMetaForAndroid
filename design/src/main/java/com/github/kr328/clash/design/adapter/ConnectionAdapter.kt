@@ -7,6 +7,7 @@ import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
@@ -102,6 +103,7 @@ class ConnectionAdapter(
         var barColorAnimator: ValueAnimator? = null
         var lastSpeedPillColor: Int = 0
         var lastSpeedPillBgAlpha: Int = -1
+        var lastCloseClickMs: Long = 0L
 
         init {
             activityBar.background = activityBarDrawable
@@ -183,6 +185,9 @@ class ConnectionAdapter(
             holder.current?.let(onClick)
         }
         holder.closeView.setOnClickListener {
+            val now = SystemClock.uptimeMillis()
+            if (now - holder.lastCloseClickMs < CLOSE_CLICK_DEBOUNCE_MS) return@setOnClickListener
+            holder.lastCloseClickMs = now
             holder.current?.item?.let(onClose)
         }
         return holder
@@ -191,9 +196,11 @@ class ConnectionAdapter(
     override fun onBindViewHolder(holder: Holder, position: Int, payloads: MutableList<Any>) {
         if (payloads.isNotEmpty() && payloads.all { it == PAYLOAD_TRAFFIC_ONLY }) {
             val row = items[position]
-            holder.current = row
-            bindTrafficAndActivity(holder, row, animateTransitions = true)
-            return
+            if (holder.boundId == row.item.id) {
+                holder.current = row
+                bindTrafficAndActivity(holder, row, animateTransitions = true)
+                return
+            }
         }
         onBindViewHolder(holder, position)
     }
@@ -205,6 +212,7 @@ class ConnectionAdapter(
         if (!sameItem) {
             holder.cancelAnimators()
             holder.boundId = item.id
+            holder.lastCloseClickMs = 0L
         }
         holder.current = row
 
@@ -317,12 +325,20 @@ class ConnectionAdapter(
         }
     }
 
+    override fun onViewDetachedFromWindow(holder: Holder) {
+        holder.cancelAnimators()
+        holder.currentBarColor = holder.targetBarColor
+        holder.activityBarDrawable.setColor(holder.targetBarColor)
+        super.onViewDetachedFromWindow(holder)
+    }
+
     override fun onViewRecycled(holder: Holder) {
         holder.cancelAnimators()
         holder.current = null
         holder.boundId = null
         holder.lastSpeedPillColor = 0
         holder.lastSpeedPillBgAlpha = -1
+        holder.lastCloseClickMs = 0L
         super.onViewRecycled(holder)
     }
 
@@ -363,6 +379,7 @@ class ConnectionAdapter(
     companion object {
         const val PAYLOAD_TRAFFIC_ONLY = "TRAFFIC_ONLY"
         private const val IDLE_SPEED_TEXT = "↓ 0 B/s ↑ 0 B/s"
+        private const val CLOSE_CLICK_DEBOUNCE_MS = 500L
 
         fun calculateDiff(
             oldItems: List<ConnectionRow>,

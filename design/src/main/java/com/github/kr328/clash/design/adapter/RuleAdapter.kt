@@ -36,9 +36,10 @@ class RuleAdapter(
         diffResult.dispatchUpdatesTo(this)
     }
 
-    fun notifyStateRebind() {
-        if (items.isNotEmpty()) {
-            notifyItemRangeChanged(0, items.size, PAYLOAD_DISABLED_ONLY)
+    fun notifyRuleRebind(ruleIndex: Int) {
+        val pos = items.indexOfFirst { it.index == ruleIndex }
+        if (pos >= 0) {
+            notifyItemChanged(pos, PAYLOAD_DISABLED_ONLY)
         }
     }
 
@@ -66,12 +67,14 @@ class RuleAdapter(
     override fun onBindViewHolder(holder: Holder, position: Int, payloads: MutableList<Any>) {
         if (payloads.isNotEmpty() && payloads.all { it == PAYLOAD_DISABLED_ONLY }) {
             val item = items[position]
-            val prev = holder.current
-            holder.binding = true
-            holder.current = item
-            bindDynamicState(holder, item, prev)
-            holder.binding = false
-            return
+            if (holder.current?.index == item.index) {
+                val prev = holder.current
+                holder.binding = true
+                holder.current = item
+                bindDynamicState(holder, item, prev)
+                holder.binding = false
+                return
+            }
         }
         onBindViewHolder(holder, position)
     }

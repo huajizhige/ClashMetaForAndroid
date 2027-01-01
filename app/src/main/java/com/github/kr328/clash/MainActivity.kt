@@ -13,6 +13,7 @@ import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import com.github.kr328.clash.common.constants.Intents
+import com.github.kr328.clash.common.log.Log
 import com.github.kr328.clash.common.util.intent
 import com.github.kr328.clash.common.util.ticker
 import com.github.kr328.clash.design.MainDesign
@@ -21,7 +22,9 @@ import com.github.kr328.clash.util.startClashService
 import com.github.kr328.clash.util.stopClashService
 import com.github.kr328.clash.util.withClash
 import com.github.kr328.clash.util.withProfile
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.isActive
@@ -41,6 +44,7 @@ class MainActivity : BaseActivity<MainDesign>() {
         design.fetch()
 
         val ticker = ticker(TimeUnit.SECONDS.toMillis(1))
+        var aboutJob: Job? = null
 
         while (isActive) {
             select<Unit> {
@@ -80,8 +84,13 @@ class MainActivity : BaseActivity<MainDesign>() {
                             startActivitySafe(SettingsActivity::class.intent)
                         MainDesign.Request.OpenHelp ->
                             startActivitySafe(HelpActivity::class.intent)
-                        MainDesign.Request.OpenAbout ->
-                            design.showAbout(queryAppVersionName())
+                        MainDesign.Request.OpenAbout -> {
+                            if (aboutJob?.isActive != true) {
+                                aboutJob = launch {
+                                    design.showAbout(queryAppVersionName())
+                                }
+                            }
+                        }
                     }
                 }
                 if (clashRunning && activityStarted) {
@@ -158,17 +167,23 @@ class MainActivity : BaseActivity<MainDesign>() {
             packageManager.getPackageInfo(packageName, 0).versionName
         }
         val coreVersion = withTimeoutOrNull(TimeUnit.SECONDS.toMillis(3)) {
-            runCatching {
+            try {
                 withClash {
                     queryCoreVersion()
                 }
-            }.getOrNull()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("Query core version failed", e)
+                null
+            }
         }?.replace("_", "-")
 
+        val safeAppVersion = appVersion ?: "unknown"
         return if (coreVersion.isNullOrBlank()) {
-            appVersion ?: "unknown"
+            safeAppVersion
         } else {
-            "$appVersion\n$coreVersion"
+            "$safeAppVersion\n$coreVersion"
         }
     }
 

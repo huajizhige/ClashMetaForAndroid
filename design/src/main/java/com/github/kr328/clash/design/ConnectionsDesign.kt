@@ -7,9 +7,13 @@ import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.view.View
 import android.view.animation.DecelerateInterpolator
+import android.view.inputmethod.InputMethodManager
+import androidx.annotation.StringRes
 import androidx.appcompat.app.AlertDialog
 import androidx.core.content.getSystemService
 import androidx.core.graphics.ColorUtils
@@ -83,6 +87,7 @@ class ConnectionsDesign(context: Context) : Design<ConnectionsDesign.Request>(co
     private var query: String = ""
     private var searchVisible: Boolean = false
     private var animationsActive: Boolean = true
+    private var cleanedUp: Boolean = false
 
     private var hasInitialSnapshot: Boolean = false
     private var prevSnapshotTimeMs: Long = 0L
@@ -184,30 +189,38 @@ class ConnectionsDesign(context: Context) : Design<ConnectionsDesign.Request>(co
         renderTotals(ConnectionSnapshot())
 
         coroutineContext[Job]?.invokeOnCompletion {
-            binding.root.post {
-                filterJob?.cancel()
-                filterJob = null
-                pendingScrollUpdate = null
-                binding.sparklineView.cancelAnimations()
-                binding.searchCard.animate().cancel()
-                binding.refreshToggleView.animate().cancel()
-                binding.recyclerView.itemAnimator?.endAnimations()
-                binding.recyclerView.children.forEach { child ->
-                    (binding.recyclerView.getChildViewHolder(child) as? ConnectionAdapter.Holder)?.cancelAnimators()
-                }
-                activeDetailSheet?.let { sheet ->
-                    sheet.cancelAnimators()
-                    sheet.dialog.dismiss()
-                }
-                activeDetailSheet = null
-                activeConfirmDialog?.dismiss()
-                activeConfirmDialog = null
-                allRows = emptyList()
-                prevConnStats = emptyMap()
-                binding.recyclerView.adapter = null
-                adapter.clear()
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                cleanup()
+            } else {
+                Handler(Looper.getMainLooper()).post { cleanup() }
             }
         }
+    }
+
+    private fun cleanup() {
+        if (cleanedUp) return
+        cleanedUp = true
+        filterJob?.cancel()
+        filterJob = null
+        pendingScrollUpdate = null
+        binding.sparklineView.cancelAnimations()
+        binding.searchCard.animate().cancel()
+        binding.refreshToggleView.animate().cancel()
+        binding.recyclerView.itemAnimator?.endAnimations()
+        binding.recyclerView.children.forEach { child ->
+            (binding.recyclerView.getChildViewHolder(child) as? ConnectionAdapter.Holder)?.cancelAnimators()
+        }
+        activeDetailSheet?.let { sheet ->
+            sheet.cancelAnimators()
+            sheet.dialog.dismiss()
+        }
+        activeDetailSheet = null
+        activeConfirmDialog?.dismiss()
+        activeConfirmDialog = null
+        allRows = emptyList()
+        prevConnStats = emptyMap()
+        binding.recyclerView.adapter = null
+        adapter.clear()
     }
 
     private val isContextAlive: Boolean
@@ -330,11 +343,11 @@ class ConnectionsDesign(context: Context) : Design<ConnectionsDesign.Request>(co
             renderTotals(snapshot)
 
             val detail = activeDetailSheet
-            if (detail != null) {
+            if (detail != null && !detail.closed) {
                 val liveRow = computed.rowsById[detail.connectionId]
                 if (liveRow != null) {
                     detail.updateLive(liveRow)
-                } else if (!detail.closed) {
+                } else {
                     detail.markClosed()
                 }
             }
@@ -371,6 +384,57 @@ class ConnectionsDesign(context: Context) : Design<ConnectionsDesign.Request>(co
         }
     }
 
+    fun markDetailClosed(connectionId: String) {
+        val detail = activeDetailSheet ?: return
+        if (detail.connectionId == connectionId) {
+            detail.markClosed()
+        }
+    }
+
+    suspend fun showCloseFeedback(connectionId: String, @StringRes resId: Int) {
+        withContext(Dispatchers.Main) {
+            val anchor = activeDetailSheet
+                ?.takeIf { it.connectionId == connectionId }
+                ?.binding
+                ?.root
+            if (anchor != null && anchor.isAttachedToWindow) {
+                Snackbar.make(anchor, resId, Snackbar.LENGTH_SHORT).show()
+            } else {
+                showToast(resId, ToastDuration.Short)
+            }
+        }
+    }
+
+    suspend fun showCloseFeedbackError(connectionId: String, exception: Exception) {
+        val message = exception.message ?: "Unknown"
+        withContext(Dispatchers.Main) {
+            val anchor = activeDetailSheet
+                ?.takeIf { it.connectionId == connectionId }
+                ?.binding
+                ?.root
+            if (anchor != null && anchor.isAttachedToWindow) {
+                Snackbar.make(anchor, message, Snackbar.LENGTH_LONG)
+                    .setAction(R.string.detail) {
+                        MaterialAlertDialogBuilder(it.context)
+                            .setTitle(R.string.error)
+                            .setMessage(message)
+                            .setCancelable(true)
+                            .setPositiveButton(R.string.ok) { _, _ -> }
+                            .show()
+                    }
+                    .show()
+            } else {
+                showExceptionToast(exception)
+            }
+        }
+    }
+
+    private fun hideSoftKeyboard(view: View) {
+        view.clearFocus()
+        context.getSystemService<InputMethodManager>()
+            ?.hideSoftInputFromWindow(view.windowToken, 0)
+    }
+
     fun toggleSearch() {
         val searchCard = binding.searchCard
         searchCard.animate().cancel()
@@ -378,6 +442,7 @@ class ConnectionsDesign(context: Context) : Design<ConnectionsDesign.Request>(co
 
         searchVisible = !searchVisible
         if (!searchVisible) {
+            hideSoftKeyboard(binding.searchInput)
             binding.searchInput.setText("")
             searchCard.animate()
                 .alpha(0f)

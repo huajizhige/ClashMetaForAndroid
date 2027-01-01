@@ -4,7 +4,6 @@ package main
 import "C"
 
 import (
-	"runtime"
 	"unsafe"
 
 	"cfa/native/config"
@@ -33,8 +32,6 @@ func fetchAndValid(callback unsafe.Pointer, path, url C.c_string, force C.int) {
 		C.fetch_complete(callback, marshalString(err))
 
 		C.release_object(callback)
-
-		runtime.GC()
 	}(C.GoString(path), C.GoString(url), callback)
 }
 

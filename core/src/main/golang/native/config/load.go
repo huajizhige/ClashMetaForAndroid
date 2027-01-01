@@ -3,7 +3,6 @@ package config
 import (
 	"os"
 	P "path"
-	"runtime"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -12,18 +11,31 @@ import (
 
 	"cfa/native/app"
 	"cfa/native/mempolicy"
+	"cfa/native/tunnel"
 
 	"github.com/metacubex/mihomo/common/yaml"
+	"github.com/metacubex/mihomo/component/geodata"
 	"github.com/metacubex/mihomo/config"
 	"github.com/metacubex/mihomo/hub"
 	"github.com/metacubex/mihomo/log"
 )
 
 var (
-	loadGcMux     sync.Mutex
-	loadGen       atomic.Uint64
-	defaultLoaded atomic.Bool
+	loadGcMux      sync.Mutex
+	loadGen        atomic.Uint64
+	defaultLoaded  atomic.Bool
+	postLoadTimers []*time.Timer
 )
+
+func stopPostLoadTimersLocked() {
+	for i, t := range postLoadTimers {
+		if t != nil {
+			t.Stop()
+			postLoadTimers[i] = nil
+		}
+	}
+	postLoadTimers = postLoadTimers[:0]
+}
 
 func ApplySteadyMemoryPolicy() {
 	mempolicy.ApplySteady()
@@ -58,6 +70,7 @@ func UnmarshalAndPatch(profilePath string) (*config.RawConfig, error) {
 	}
 
 	rawConfig, err := config.UnmarshalRawConfig(configData)
+	configData = nil
 	if err != nil {
 		return nil, err
 	}
@@ -80,10 +93,17 @@ func Parse(rawConfig *config.RawConfig) (*config.Config, error) {
 
 func Load(path string) error {
 	loadGcMux.Lock()
+	defer loadGcMux.Unlock()
+
+	stopPostLoadTimersLocked()
+	gen := loadGen.Add(1)
 	mempolicy.ApplyLoad()
+
+	succeeded := false
 	defer func() {
-		ApplySteadyMemoryPolicy()
-		loadGcMux.Unlock()
+		if !succeeded {
+			ApplySteadyMemoryPolicy()
+		}
 	}()
 
 	rawCfg, err := UnmarshalAndPatch(path)
@@ -95,7 +115,10 @@ func Load(path string) error {
 
 	logDns(rawCfg)
 
+	subtitlePattern := rawCfg.ClashForAndroid.UiSubtitlePattern
+
 	cfg, err := Parse(rawCfg)
+	rawCfg = nil
 	if err != nil {
 		log.Errorln("Load %s: %s", path, err.Error())
 
@@ -106,43 +129,56 @@ func Load(path string) error {
 	hub.ApplyConfig(cfg)
 	defaultLoaded.Store(false)
 
-	app.ApplySubtitlePattern(rawCfg.ClashForAndroid.UiSubtitlePattern)
-
-	rawCfg = nil
 	cfg = nil
+	debug.FreeOSMemory()
 
-	// Release transient startup/rule-parse allocations asynchronously after
-	// listeners bind (2s) and again after async url-test/provider bursts settle
-	// (10s) so heapGoal and RSS collapse cleanly without blocking startup.
-	gen := loadGen.Add(1)
-	time.AfterFunc(2*time.Second, func() {
-		if loadGen.Load() == gen {
-			runtime.GC()
-			debug.FreeOSMemory()
+	app.ApplySubtitlePattern(subtitlePattern)
+
+	// Keep loadGCPercent=25 through the initial 2s startup burst (listeners bind +
+	// async URLTest/provider healthchecks), then restore steady GOGC=75 and reclaim
+	// memory at t=2s, with a second reclaim at t=10s once async bursts settle.
+	t2 := time.AfterFunc(2*time.Second, func() {
+		loadGcMux.Lock()
+		active := loadGen.Load() == gen
+		if active {
+			ApplySteadyMemoryPolicy()
+		}
+		loadGcMux.Unlock()
+		if active {
+			tunnel.ReclaimMemory("post-load-2s", 0)
 		}
 	})
-	time.AfterFunc(10*time.Second, func() {
+	t10 := time.AfterFunc(10*time.Second, func() {
 		if loadGen.Load() == gen {
-			runtime.GC()
-			debug.FreeOSMemory()
+			tunnel.ReclaimMemory("post-load-10s", 0)
 		}
 	})
+	postLoadTimers = append(postLoadTimers, t2, t10)
+	succeeded = true
 
 	return nil
 }
 
 func LoadDefault() {
+	loadGcMux.Lock()
+	defer loadGcMux.Unlock()
+
+	stopPostLoadTimersLocked()
+	loadGen.Add(1)
+	ApplySteadyMemoryPolicy()
+
 	if defaultLoaded.Load() {
 		return
 	}
 
-	loadGen.Add(1)
 	cfg, err := config.Parse([]byte{})
 	if err != nil {
 		panic(err.Error())
 	}
 
 	hub.ApplyConfig(cfg)
+	geodata.ClearGeoSiteCache()
+	geodata.ClearGeoIPCache()
 	defaultLoaded.Store(true)
 }
 

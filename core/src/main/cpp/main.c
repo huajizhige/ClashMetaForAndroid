@@ -245,15 +245,37 @@ Java_com_github_kr328_clash_core_bridge_Bridge_nativeCallLocalApi(JNIEnv *env, j
     TRACE_METHOD();
 
     if (method == NULL || path == NULL) {
-        return (*env)->NewObject(env, c_local_api_response, m_local_api_response,
-                                 (jint) 0,
-                                 new_string(""),
-                                 new_string("invalid local API arguments: method and path are required"));
+        jstring j_data = new_string("");
+        if (j_data == NULL || (*env)->ExceptionCheck(env)) {
+            if (j_data != NULL)
+                (*env)->DeleteLocalRef(env, j_data);
+            return NULL;
+        }
+        jstring j_err = new_string("invalid local API arguments: method and path are required");
+        if (j_err == NULL || (*env)->ExceptionCheck(env)) {
+            (*env)->DeleteLocalRef(env, j_data);
+            if (j_err != NULL)
+                (*env)->DeleteLocalRef(env, j_err);
+            return NULL;
+        }
+        jobject result = (*env)->NewObject(env, c_local_api_response, m_local_api_response,
+                                           (jint) 0, j_data, j_err);
+        (*env)->DeleteLocalRef(env, j_data);
+        (*env)->DeleteLocalRef(env, j_err);
+        return result;
     }
 
     scoped_string _method = get_string(method);
+    if (_method == NULL || (*env)->ExceptionCheck(env))
+        return NULL;
+
     scoped_string _path = get_string(path);
+    if (_path == NULL || (*env)->ExceptionCheck(env))
+        return NULL;
+
     scoped_string _body = body != NULL ? get_string(body) : NULL;
+    if ((body != NULL && _body == NULL) || (*env)->ExceptionCheck(env))
+        return NULL;
 
     int status_code = 0;
     scoped_string resp_body = NULL;
@@ -262,10 +284,30 @@ Java_com_github_kr328_clash_core_bridge_Bridge_nativeCallLocalApi(JNIEnv *env, j
     callLocalApi(_method, _path, _body, &status_code, &resp_body, &err_msg);
 
     jstring j_data = new_string(resp_body != NULL ? resp_body : "");
-    jstring j_err = err_msg != NULL ? new_string(err_msg) : NULL;
+    if (j_data == NULL || (*env)->ExceptionCheck(env)) {
+        if (j_data != NULL)
+            (*env)->DeleteLocalRef(env, j_data);
+        return NULL;
+    }
 
-    return (*env)->NewObject(env, c_local_api_response, m_local_api_response,
-                             (jint) status_code, j_data, j_err);
+    jstring j_err = NULL;
+    if (err_msg != NULL) {
+        j_err = new_string(err_msg);
+        if (j_err == NULL || (*env)->ExceptionCheck(env)) {
+            (*env)->DeleteLocalRef(env, j_data);
+            if (j_err != NULL)
+                (*env)->DeleteLocalRef(env, j_err);
+            return NULL;
+        }
+    }
+
+    jobject result = (*env)->NewObject(env, c_local_api_response, m_local_api_response,
+                                       (jint) status_code, j_data, j_err);
+    (*env)->DeleteLocalRef(env, j_data);
+    if (j_err != NULL)
+        (*env)->DeleteLocalRef(env, j_err);
+
+    return result;
 }
 
 JNIEXPORT void JNICALL
@@ -601,6 +643,8 @@ JNI_OnLoad(JavaVM *vm, void *reserved) {
     jclass c_logcat_interface = find_class("com/github/kr328/clash/core/bridge/LogcatInterface");
     jclass _c_clash_exception = find_class("com/github/kr328/clash/core/bridge/ClashException");
     jclass _c_local_api_response = find_class("com/github/kr328/clash/core/bridge/LocalApiResponse");
+    if (!_c_local_api_response || (*env)->ExceptionCheck(env))
+        return JNI_ERR;
     jclass _c_content = find_class("com/github/kr328/clash/core/bridge/Content");
     jclass c_throwable = find_class("java/lang/Throwable");
     jclass c_unit = find_class("kotlin/Unit");
@@ -623,6 +667,8 @@ JNI_OnLoad(JavaVM *vm, void *reserved) {
                                     "(Ljava/lang/String;)V");
     m_local_api_response = find_method(_c_local_api_response, "<init>",
                                        "(ILjava/lang/String;Ljava/lang/String;)V");
+    if (!m_local_api_response || (*env)->ExceptionCheck(env))
+        return JNI_ERR;
     m_get_message = find_method(c_throwable, "getMessage",
                                 "()Ljava/lang/String;");
     m_open = (*env)->GetStaticMethodID(env, _c_content, "open",
@@ -634,6 +680,8 @@ JNI_OnLoad(JavaVM *vm, void *reserved) {
 
     c_clash_exception = (jclass) new_global(_c_clash_exception);
     c_local_api_response = (jclass) new_global(_c_local_api_response);
+    if (!c_local_api_response)
+        return JNI_ERR;
     c_content = (jclass) new_global(_c_content);
     o_unit = new_global(o_unit);
 

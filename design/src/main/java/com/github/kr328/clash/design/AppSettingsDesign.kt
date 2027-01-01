@@ -16,6 +16,9 @@ import com.github.kr328.clash.design.util.bindAppBarElevation
 import com.github.kr328.clash.design.util.layoutInflater
 import com.github.kr328.clash.design.util.root
 import com.github.kr328.clash.service.store.ServiceStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class AppSettingsDesign(
     context: Context,
@@ -108,7 +111,12 @@ class AppSettingsDesign(
             ) {
                 enabled = !running
                 listener = OnChangedListener {
-                    fullUnitsPref?.enabled = srvStore.dynamicNotification
+                    launch(Dispatchers.Main) {
+                        val dynamicEnabled = withContext(Dispatchers.IO) {
+                            srvStore.dynamicNotification
+                        }
+                        fullUnitsPref?.enabled = dynamicEnabled
+                    }
                 }
             }
 
@@ -118,7 +126,14 @@ class AppSettingsDesign(
                 title = R.string.notification_full_units,
                 summary = R.string.notification_full_units_summary,
             ) {
-                enabled = srvStore.dynamicNotification
+                enabled = false
+            }
+
+            launch(Dispatchers.Main) {
+                val dynamicEnabled = withContext(Dispatchers.IO) {
+                    srvStore.dynamicNotification
+                }
+                fullUnitsPref?.enabled = dynamicEnabled
             }
 
             switch(
@@ -128,7 +143,12 @@ class AppSettingsDesign(
                 summary = R.string.keep_alive_summary,
             ) {
                 listener = OnChangedListener {
-                    onKeepAliveChange(srvStore.keepAlive)
+                    launch(Dispatchers.Main) {
+                        val keepAliveEnabled = withContext(Dispatchers.IO) {
+                            srvStore.keepAlive
+                        }
+                        onKeepAliveChange(keepAliveEnabled)
+                    }
                 }
             }
 

@@ -4,9 +4,7 @@ import android.os.Parcel
 import android.os.Parcelable
 import com.github.kr328.clash.common.util.createListFromParcelSlice
 import com.github.kr328.clash.common.util.writeToParcelSlice
-import kotlinx.serialization.Serializable
 
-@Serializable
 data class ConnectionItem(
     val id: String = "",
     val network: String = "",
@@ -27,7 +25,7 @@ data class ConnectionItem(
     val displayTarget: String
         get() {
             val addr = host.ifBlank { destinationIP }
-            if (destinationPort <= 0) return addr
+            if (addr.isEmpty() || destinationPort <= 0) return addr
             val formattedAddr = if (addr.contains(':') && !addr.startsWith('[')) "[$addr]" else addr
             return "$formattedAddr:$destinationPort"
         }
@@ -81,7 +79,6 @@ data class ConnectionItem(
     }
 }
 
-@Serializable
 data class ConnectionSnapshot(
     val downloadTotal: Long = 0L,
     val uploadTotal: Long = 0L,

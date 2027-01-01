@@ -3,6 +3,7 @@ package tunnel
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"runtime"
 	"sync"
 	"testing"
@@ -39,7 +40,7 @@ func TestLocalClientEndpointsAndNoGoroutineLeak(t *testing.T) {
 		t.Fatalf("GET /memory invalid JSON: %v (%s)", err, string(data))
 	}
 
-	// 2. GET /connections
+	// 2. GET /connections + DELETE /connections/{id} + DELETE /connections
 	code, data, err = client.Call(ctx, "GET", "/connections", nil)
 	if err != nil || code != 200 {
 		t.Fatalf("GET /connections failed: code=%d err=%v body=%s", code, err, string(data))
@@ -47,6 +48,16 @@ func TestLocalClientEndpointsAndNoGoroutineLeak(t *testing.T) {
 	var snap map[string]any
 	if err := json.Unmarshal(data, &snap); err != nil {
 		t.Fatalf("GET /connections invalid JSON: %v (%s)", err, string(data))
+	}
+
+	code, _, err = client.Call(ctx, "DELETE", "/connections/nonexistent-connection-id", nil)
+	if err != nil || (code != 204 && code != 404) {
+		t.Fatalf("DELETE /connections/{id} failed: code=%d err=%v", code, err)
+	}
+
+	code, _, err = client.Call(ctx, "DELETE", "/connections", nil)
+	if err != nil || code != 204 {
+		t.Fatalf("DELETE /connections failed: code=%d err=%v", code, err)
 	}
 
 	// 3. GET /rules + PATCH /rules/disable round-trip
@@ -89,6 +100,28 @@ func TestLocalClientEndpointsAndNoGoroutineLeak(t *testing.T) {
 	}
 	checkDisabled(false)
 
+	// Out-of-bounds index and empty JSON object are safely ignored (204) without changing rules.
+	code, _, err = client.Call(ctx, "PATCH", "/rules/disable", []byte(`{"999":true}`))
+	if err != nil || code != 204 {
+		t.Fatalf("PATCH /rules/disable out-of-bounds expected HTTP 204, got code=%d err=%v", code, err)
+	}
+	checkDisabled(false)
+
+	code, _, err = client.Call(ctx, "PATCH", "/rules/disable", []byte(`{}`))
+	if err != nil || code != 204 {
+		t.Fatalf("PATCH /rules/disable empty JSON object expected HTTP 204, got code=%d err=%v", code, err)
+	}
+	checkDisabled(false)
+
+	// Empty body returns HTTP 400 with nil transport err.
+	code, data, err = client.Call(ctx, "PATCH", "/rules/disable", nil)
+	if err != nil {
+		t.Fatalf("PATCH empty body should return HTTP 400 with nil err, got err=%v", err)
+	}
+	if code != 400 || len(data) == 0 {
+		t.Fatalf("PATCH empty body expected HTTP 400 with body, got code=%d body=%q", code, string(data))
+	}
+
 	// 4. Non-2xx HTTP responses and transport errors stay distinct (code, data, err)
 	code, data, err = client.Call(ctx, "PATCH", "/rules/disable", []byte("not-json"))
 	if err != nil {
@@ -127,7 +160,7 @@ func TestLocalClientEndpointsAndNoGoroutineLeak(t *testing.T) {
 				for _, path := range []string{"/memory", "/connections", "/rules"} {
 					c, _, e := client.Call(ctx, "GET", path, nil)
 					if e != nil || c != 200 {
-						errCh <- e
+						errCh <- fmt.Errorf("GET %s failed: code=%d err=%v", path, c, e)
 						return
 					}
 				}
@@ -154,13 +187,54 @@ func TestLocalClientEndpointsAndNoGoroutineLeak(t *testing.T) {
 	}
 }
 
+func waitReclaimIdle(t *testing.T) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for reclaimInFlight.Load() {
+		if time.Now().After(deadline) {
+			t.Fatalf("ReclaimMemory goroutine did not finish in time")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 func TestReclaimMemoryCoalescing(t *testing.T) {
+	waitReclaimIdle(t)
+	lastReclaimMono.Store(0)
+	t.Cleanup(func() {
+		waitReclaimIdle(t)
+		lastReclaimMono.Store(0)
+	})
+
+	runtime.GC()
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
 	baseGoroutines := runtime.NumGoroutine()
+
 	for i := 0; i < 20; i++ {
 		ReclaimMemory("unit-test", 5*time.Second)
 	}
-	time.Sleep(150 * time.Millisecond)
+	waitReclaimIdle(t)
+
+	runtime.ReadMemStats(&after)
+	gcDelta := after.NumGC - before.NumGC
+	if gcDelta == 0 || gcDelta > 2 {
+		t.Fatalf("expected 20 rate-limited ReclaimMemory calls to coalesce to 1 GC cycle, got gcDelta=%d", gcDelta)
+	}
 	if got := runtime.NumGoroutine(); got > baseGoroutines+4 {
 		t.Fatalf("ReclaimMemory spawned too many goroutines: base=%d got=%d", baseGoroutines, got)
+	}
+
+	// Verify minInterval=0 bypasses the 5s cooldown immediately while still coalescing.
+	var beforeZero, afterZero runtime.MemStats
+	runtime.ReadMemStats(&beforeZero)
+	for i := 0; i < 10; i++ {
+		ReclaimMemory("unit-test-zero", 0)
+	}
+	waitReclaimIdle(t)
+	runtime.ReadMemStats(&afterZero)
+	zeroGcDelta := afterZero.NumGC - beforeZero.NumGC
+	if zeroGcDelta == 0 || zeroGcDelta > 2 {
+		t.Fatalf("expected minInterval=0 ReclaimMemory to bypass cooldown and coalesce, got gcDelta=%d", zeroGcDelta)
 	}
 }

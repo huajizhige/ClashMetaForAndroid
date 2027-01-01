@@ -10,14 +10,17 @@ import (
 	"os"
 	P "path"
 	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
 
 	"cfa/native/app"
+	"cfa/native/mempolicy"
 
 	"github.com/metacubex/mihomo/adapter/provider"
 	clashHttp "github.com/metacubex/mihomo/component/http"
+	"github.com/metacubex/mihomo/config"
 	RB "github.com/metacubex/mihomo/rules/bundle"
 )
 
@@ -179,9 +182,23 @@ func FetchAndValid(
 		reportSubscriptionInfo(header, reportStatus)
 	}
 
-	defer runtime.GC()
+	var rawCfg *config.RawConfig
+	defer func() {
+		rawCfg = nil
+		runtime.GC()
+		debug.FreeOSMemory()
+	}()
 
-	rawCfg, err := UnmarshalAndPatch(path)
+	var err error
+	func() {
+		loadGcMux.Lock()
+		mempolicy.ApplyLoad()
+		defer func() {
+			ApplySteadyMemoryPolicy()
+			loadGcMux.Unlock()
+		}()
+		rawCfg, err = UnmarshalAndPatch(path)
+	}()
 	if err != nil {
 		return err
 	}
@@ -247,12 +264,29 @@ func FetchAndValid(
 
 	reportStatus(string(bytes))
 
-	cfg, err := Parse(rawCfg)
-	if err != nil {
-		return err
-	}
+	var parseErr error
+	func() {
+		loadGcMux.Lock()
+		mempolicy.ApplyLoad()
+		defer func() {
+			rawCfg = nil
+			ApplySteadyMemoryPolicy()
+			loadGcMux.Unlock()
+		}()
 
-	destroyProviders(cfg)
+		cfg, err := Parse(rawCfg)
+		rawCfg = nil
+		if err != nil {
+			parseErr = err
+			return
+		}
+
+		destroyProviders(cfg)
+		cfg = nil
+	}()
+	if parseErr != nil {
+		return parseErr
+	}
 
 	return nil
 }

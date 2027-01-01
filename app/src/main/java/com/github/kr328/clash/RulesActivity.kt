@@ -15,20 +15,20 @@ class RulesActivity : BaseActivity<RulesDesign>() {
         val design = RulesDesign(this)
         setContentDesign(design)
 
-        suspend fun reloadRules() {
-            if (!clashRunning) return
+        suspend fun reloadRules(): Boolean {
+            if (!clashRunning) return false
             val list = try {
                 withClash { queryRules() }.rules
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.w("Query rules failed", e)
-                return
+                design.showExceptionToast(e)
+                return false
             }
             design.patchRules(list)
+            return true
         }
-
-        reloadRules()
 
         while (isActive) {
             select<Unit> {
@@ -47,14 +47,16 @@ class RulesActivity : BaseActivity<RulesDesign>() {
                         RulesDesign.Request.Refresh -> reloadRules()
                         is RulesDesign.Request.SetDisabled -> {
                             if (!clashRunning) {
-                                design.rebindRules()
+                                design.rebindRule(req.index)
                                 return@onReceive
                             }
+                            var failed = false
                             val ok = try {
                                 withClash { setRuleDisabled(req.index, req.disabled) }
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: Exception) {
+                                failed = true
                                 Log.w("Update rule ${req.index} failed", e)
                                 design.showExceptionToast(e)
                                 false
@@ -65,8 +67,12 @@ class RulesActivity : BaseActivity<RulesDesign>() {
                                     ToastDuration.Short
                                 )
                                 reloadRules()
+                                design.rebindRule(req.index)
                             } else {
-                                design.rebindRules()
+                                design.rebindRule(req.index)
+                                if (!failed) {
+                                    design.showToast(R.string.unavailable, ToastDuration.Short)
+                                }
                             }
                         }
                     }

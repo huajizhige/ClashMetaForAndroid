@@ -24,6 +24,7 @@
     <string name="help">Help</string>
     <string name="about">About</string>
 
+    <string name="copied">Copied</string>
 
     <string name="recently">Recently</string>
 
@@ -407,7 +408,6 @@
     <string name="connection_cumulative_label">Used</string>
     <string name="copy_target">Copy Target</string>
     <string name="copy_all">Copy All</string>
-    <string name="copied">Copied</string>
     <string name="search_rules_hint">Filter rule type, payload, or proxy</string>
     <string name="no_rules_found">No rules</string>
     <string name="format_rule_stats">Hits: %1$d · Misses: %2$d</string>

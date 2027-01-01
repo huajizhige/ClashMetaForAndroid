@@ -106,6 +106,7 @@
     <string name="allow_selected_apps">仅允许已选择的应用</string>
     <string name="deny_selected_apps">不允许已选择的应用</string>
     <string name="no_profile_selected">没有选择配置文件</string>
+    <string name="copied">已复制</string>
     <string name="google_play">Google Play</string>
     <string name="filter">过滤</string>
     <string name="select_all">全选</string>
@@ -315,7 +316,6 @@
     <string name="connection_cumulative_label">已用</string>
     <string name="copy_target">复制目标</string>
     <string name="copy_all">复制全部</string>
-    <string name="copied">已复制</string>
     <string name="search_rules_hint">搜索规则类型、内容或策略组</string>
     <string name="no_rules_found">暂无规则</string>
     <string name="format_rule_stats">命中：%1$d · 未命中：%2$d</string>

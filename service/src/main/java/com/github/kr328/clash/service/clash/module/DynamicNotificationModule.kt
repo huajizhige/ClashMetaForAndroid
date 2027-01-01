@@ -86,11 +86,14 @@ class DynamicNotificationModule(service: Service) : Module<Unit>(service) {
             select<Unit> {
                 screenToggle.onReceive {
                     when (it.action) {
-                        Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> { shouldUpdate = true; update(force = true) }
+                        Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
+                            shouldUpdate = true
+                            if (StatusProvider.currentProfile != null) update(force = true)
+                        }
                         Intent.ACTION_SCREEN_OFF -> shouldUpdate = false
                     }
                 }
-                profileLoaded.onReceive { currentTitle = StatusProvider.currentProfile ?: "Not selected"; update(force = true) }
+                profileLoaded.onReceive { currentTitle = StatusProvider.currentProfile ?: "Not Selected"; update(force = true) }
                 if (shouldUpdate) ticker.onReceive { update() }
             }
         }
@@ -104,7 +107,7 @@ class DynamicNotificationModule(service: Service) : Module<Unit>(service) {
             val s = compactTraffic(value)
             val sp = s.indexOf(' ')
             if (sp <= 0 || sp + 1 >= s.length) return s
-            val dot = s.indexOf('.')
+            val dot = s.indexOfFirst { it == '.' || it == ',' }
             val end = if (dot !in 0 until sp) sp else if (dot >= 2) dot else if (dot + 2 <= sp && s[dot + 1] != '0') dot + 2 else dot
             val unitChar = s[sp + 1]
             val unit = if (fullUnit && unitChar != 'B') "${unitChar}B" else unitChar.toString()

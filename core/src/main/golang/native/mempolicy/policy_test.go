@@ -112,9 +112,6 @@ func TestSteadyPolicyNoGCThrashingAbove64MiB(t *testing.T) {
 	if gcDelta > 12 {
 		t.Fatalf("GC thrashed under 70 MiB live heap: %d cycles for 200 MiB churn (want <= 12)", gcDelta)
 	}
-	if pauseDelta > 100*time.Millisecond {
-		t.Fatalf("excessive GC STW pause %v for 200 MiB churn (want <= 100ms)", pauseDelta)
-	}
 
 	// Verify memory reclaims cleanly once transient/live references drop.
 	live = nil

@@ -256,19 +256,39 @@ object Clash {
         val connections: List<RawConnectionTracker?>? = null,
     )
 
+    private fun parseAsciiDigits(value: String, start: Int, len: Int): Int {
+        if (start < 0 || len <= 0 || start + len > value.length) return -1
+        var result = 0
+        for (i in start until start + len) {
+            val c = value[i]
+            if (c !in '0'..'9') return -1
+            result = result * 10 + (c - '0')
+        }
+        return result
+    }
+
+    private fun daysInMonth(year: Int, month: Int): Int = when (month) {
+        1, 3, 5, 7, 8, 10, 12 -> 31
+        4, 6, 9, 11 -> 30
+        2 -> if ((year % 4 == 0 && year % 100 != 0) || year % 400 == 0) 29 else 28
+        else -> 0
+    }
+
     internal fun parseRfc3339ToEpochMillis(value: String): Long {
         if (value.length < 20) return 0L
         if (value[4] != '-' || value[7] != '-' || (value[10] != 'T' && value[10] != 't') ||
             value[13] != ':' || value[16] != ':'
         ) return 0L
 
-        val year = value.substring(0, 4).toIntOrNull() ?: return 0L
-        val month = value.substring(5, 7).toIntOrNull() ?: return 0L
-        val day = value.substring(8, 10).toIntOrNull() ?: return 0L
-        val hour = value.substring(11, 13).toIntOrNull() ?: return 0L
-        val minute = value.substring(14, 16).toIntOrNull() ?: return 0L
-        val second = value.substring(17, 19).toIntOrNull() ?: return 0L
-        if (month !in 1..12 || day !in 1..31 || hour !in 0..23 || minute !in 0..59 || second !in 0..60) {
+        val year = parseAsciiDigits(value, 0, 4)
+        val month = parseAsciiDigits(value, 5, 2)
+        val day = parseAsciiDigits(value, 8, 2)
+        val hour = parseAsciiDigits(value, 11, 2)
+        val minute = parseAsciiDigits(value, 14, 2)
+        val second = parseAsciiDigits(value, 17, 2)
+        if (year < 0 || month !in 1..12 || day !in 1..daysInMonth(year, month) ||
+            hour !in 0..23 || minute !in 0..59 || second !in 0..60
+        ) {
             return 0L
         }
 
@@ -277,35 +297,41 @@ object Clash {
         if (idx < value.length && value[idx] == '.') {
             idx++
             var frac = 0
-            var digits = 0
+            var fracDigits = 0
+            var millisDigits = 0
             while (idx < value.length && value[idx] in '0'..'9') {
-                if (digits < 3) {
+                if (millisDigits < 3) {
                     frac = frac * 10 + (value[idx] - '0')
-                    digits++
+                    millisDigits++
                 }
+                fracDigits++
                 idx++
             }
-            while (digits < 3) {
+            if (fracDigits == 0) return 0L
+            while (millisDigits < 3) {
                 frac *= 10
-                digits++
+                millisDigits++
             }
             millis = frac.toLong()
         }
 
+        if (idx >= value.length) return 0L
+
         var offsetSeconds = 0L
-        if (idx < value.length) {
-            when (val tz = value[idx]) {
-                'Z', 'z' -> idx++
-                '+', '-' -> {
-                    if (idx + 6 > value.length || value[idx + 3] != ':') return 0L
-                    val tzH = value.substring(idx + 1, idx + 3).toIntOrNull() ?: return 0L
-                    val tzM = value.substring(idx + 4, idx + 6).toIntOrNull() ?: return 0L
-                    val sign = if (tz == '+') 1L else -1L
-                    offsetSeconds = sign * (tzH * 3600L + tzM * 60L)
-                }
-                else -> return 0L
+        when (val tz = value[idx]) {
+            'Z', 'z' -> idx++
+            '+', '-' -> {
+                if (idx + 6 != value.length || value[idx + 3] != ':') return 0L
+                val tzH = parseAsciiDigits(value, idx + 1, 2)
+                val tzM = parseAsciiDigits(value, idx + 4, 2)
+                if (tzH !in 0..23 || tzM !in 0..59) return 0L
+                val sign = if (tz == '+') 1L else -1L
+                offsetSeconds = sign * (tzH * 3600L + tzM * 60L)
+                idx += 6
             }
+            else -> return 0L
         }
+        if (idx != value.length) return 0L
 
         val y = if (month <= 2) year - 1L else year.toLong()
         val era = if (y >= 0) y / 400L else (y - 399L) / 400L
@@ -333,7 +359,7 @@ object Clash {
 
     @Serializable
     private data class RawRuleItem(
-        val index: Int = 0,
+        val index: Int = -1,
         val type: String = "",
         val payload: String = "",
         val proxy: String = "",
@@ -427,7 +453,7 @@ object Clash {
             }.getOrDefault(0L)
         } else {
             if (!memResp.isSuccessful) {
-                Log.w("Local API GET /memory failed: code=${memResp.code} err=${memResp.error}")
+                Log.w("Local API GET /memory failed: code=${memResp.code} err=${memResp.error} body=${memResp.data.trim().take(256)}")
             }
             0L
         }
@@ -444,6 +470,7 @@ object Clash {
             return true
         }
         Log.w("Local API DELETE $path failed: code=${resp.code} err=${resp.error} body=${resp.data.trim().take(256)}")
+        requireLocalApiSuccess("DELETE", path, resp)
         return false
     }
 
@@ -479,12 +506,15 @@ object Clash {
     }
 
     fun setRuleDisabled(index: Int, disabled: Boolean): Boolean {
-        if (index < 0) return false
+        if (index < 0) {
+            throw ClashException("Invalid rule index: $index")
+        }
         val resp = callLocalApi("PATCH", "/rules/disable", "{\"$index\":$disabled}")
         if (resp.isSuccessful) {
             return true
         }
         Log.w("Local API PATCH /rules/disable failed: code=${resp.code} err=${resp.error} body=${resp.data.trim().take(256)}")
+        requireLocalApiSuccess("PATCH", "/rules/disable", resp)
         return false
     }
 
