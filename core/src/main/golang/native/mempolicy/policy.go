@@ -13,7 +13,10 @@ const (
 	// 64 MiB soft limit causes continuous GC/scavenger/page-fault thrashing.
 	steadyGCPercent   = 75
 	steadyMemoryLimit = math.MaxInt64
-	loadGCPercent     = 75
+	// Use tighter pacing only inside the short config Load() parse window so
+	// transient YAML/Geo/MRS parsing allocations do not spike VmHWM, then
+	// immediately restore steadyGCPercent upon return.
+	loadGCPercent = 25
 )
 
 func Steady() (gcPercent int, memoryLimit int64) {

@@ -32,6 +32,15 @@ func TestSteadyPolicyPreventsThrashing(t *testing.T) {
 	if gotLimit := debug.SetMemoryLimit(-1); gotLimit != memLimit {
 		t.Fatalf("applied GOMEMLIMIT = %d, want %d", gotLimit, memLimit)
 	}
+
+	ApplyLoad()
+	if gotLoadGC := debug.SetGCPercent(-1); gotLoadGC != LoadGCPercent() {
+		t.Fatalf("applied load GOGC = %d, want %d", gotLoadGC, LoadGCPercent())
+	}
+	if gotLoadLimit := debug.SetMemoryLimit(-1); gotLoadLimit != math.MaxInt64 {
+		t.Fatalf("applied load GOMEMLIMIT = %d, want math.MaxInt64", gotLoadLimit)
+	}
+	ApplySteady()
 }
 
 var heapChurnSink []byte

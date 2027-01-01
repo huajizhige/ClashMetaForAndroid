@@ -112,9 +112,16 @@ func Load(path string) error {
 	cfg = nil
 
 	// Release transient startup/rule-parse allocations asynchronously after
-	// initial listeners and proxy groups settle, avoiding STW pauses on startup.
+	// listeners bind (2s) and again after async url-test/provider bursts settle
+	// (10s) so heapGoal and RSS collapse cleanly without blocking startup.
 	gen := loadGen.Add(1)
-	time.AfterFunc(2500*time.Millisecond, func() {
+	time.AfterFunc(2*time.Second, func() {
+		if loadGen.Load() == gen {
+			runtime.GC()
+			debug.FreeOSMemory()
+		}
+	})
+	time.AfterFunc(10*time.Second, func() {
 		if loadGen.Load() == gen {
 			runtime.GC()
 			debug.FreeOSMemory()
