@@ -68,7 +68,7 @@ class ConnectionsActivity : BaseActivity<ConnectionsDesign>() {
                                 } catch (e: Exception) {
                                     failed = true
                                     Log.w("Close connection ${req.id} failed", e)
-                                    design.showCloseFeedbackError(req.id, e)
+                                    design.showCloseError(req.id, e)
                                     false
                                 }
                                 if (ok) {

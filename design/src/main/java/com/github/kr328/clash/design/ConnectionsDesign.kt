@@ -1,45 +1,30 @@
 package com.github.kr328.clash.design
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
+import android.app.Activity
+import android.content.*
 import android.content.res.ColorStateList
-import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.InsetDrawable
-import android.os.Handler
-import android.os.Looper
 import android.os.SystemClock
 import android.view.View
 import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.InputMethodManager
+import android.widget.TextView
 import androidx.annotation.StringRes
 import androidx.appcompat.app.AlertDialog
 import androidx.core.content.getSystemService
-import androidx.core.graphics.ColorUtils
 import androidx.core.view.children
 import androidx.core.widget.doAfterTextChanged
-import androidx.recyclerview.widget.DefaultItemAnimator
-import androidx.recyclerview.widget.DiffUtil
-import androidx.recyclerview.widget.LinearLayoutManager
-import androidx.recyclerview.widget.RecyclerView
-import com.github.kr328.clash.core.model.ConnectionItem
-import com.github.kr328.clash.core.model.ConnectionSnapshot
-import com.github.kr328.clash.design.adapter.ConnectionAdapter
-import com.github.kr328.clash.design.adapter.ConnectionRow
-import com.github.kr328.clash.design.databinding.DesignConnectionsBinding
-import com.github.kr328.clash.design.databinding.DialogConnectionDetailBinding
+import androidx.recyclerview.widget.*
+import com.github.kr328.clash.core.model.*
+import com.github.kr328.clash.design.adapter.*
+import com.github.kr328.clash.design.databinding.*
 import com.github.kr328.clash.design.dialog.AppBottomSheetDialog
 import com.github.kr328.clash.design.ui.ToastDuration
 import com.github.kr328.clash.design.util.*
+import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.*
 import java.util.Date
-import java.util.Locale
 
 class ConnectionsDesign(context: Context) : Design<ConnectionsDesign.Request>(context) {
     sealed class Request {
@@ -48,906 +33,359 @@ class ConnectionsDesign(context: Context) : Design<ConnectionsDesign.Request>(co
         object CloseAll : Request()
     }
 
-    private val binding = DesignConnectionsBinding
-        .inflate(context.layoutInflater, context.root, false)
+    private val binding = DesignConnectionsBinding.inflate(context.layoutInflater, context.root, false)
+    override val root: View get() = binding.root
 
-    override val root: View
-        get() = binding.root
-
-    private val density = context.resources.displayMetrics.density
-    private val colorSurface = context.resolveThemedColor(com.google.android.material.R.attr.colorSurface)
-    private val isDarkSurface = ColorUtils.calculateLuminance(colorSurface) < 0.5
-
-    // Cohesive CMFA Sapphire-Blue & Indigo-Violet palette (zero green).
-    private val downloadColor = if (isDarkSurface) 0xFF60A5FA.toInt() else 0xFF2563EB.toInt()
-    private val uploadColor = if (isDarkSurface) 0xFFA78BFA.toInt() else 0xFF6366F1.toInt()
-    private val pageCanvasColor = if (isDarkSurface) 0xFF121212.toInt() else 0xFFF3F6FA.toInt()
-    private val cardBgColor = if (isDarkSurface) 0xFF1C212B.toInt() else 0xFFFFFFFF.toInt()
-    private val cardStrokeColor = if (isDarkSurface) 0xFF2B3342.toInt() else 0xFFE3E8F0.toInt()
-    private val sheetInsetBgColor = if (isDarkSurface) 0xFF252B37.toInt() else 0xFFF6F8FC.toInt()
-    private val sheetInsetStrokeColor = if (isDarkSurface) 0xFF323B4D.toInt() else 0xFFE5EAF2.toInt()
-    private val innerHairlineColor = if (isDarkSurface) 0xFF2A3241.toInt() else 0xFFE8EDF5.toInt()
-    private val mutedTextColor = if (isDarkSurface) 0xFF94A3B8.toInt() else 0xFF64748B.toInt()
-    private val mutedPillBgColor = if (isDarkSurface) 0xFF262E3D.toInt() else 0xFFEEF2F7.toInt()
-    private val tonalBtnBgColor = if (isDarkSurface) 0xFF252D3D.toInt() else 0xFFEEF2F8.toInt()
-    private val tonalBtnTextColor = if (isDarkSurface) 0xFFD6E2F5.toInt() else 0xFF1E3A5F.toInt()
-    private val dangerColor = if (isDarkSurface) 0xFFF87171.toInt() else 0xFFDC2626.toInt()
-    private val dangerTonalBgColor = ColorUtils.setAlphaComponent(dangerColor, if (isDarkSurface) 38 else 28)
-
-    private val liveStatusPillDrawable = GradientDrawable().apply {
-        shape = GradientDrawable.RECTANGLE
-        cornerRadius = density * 12f
-    }
-
-    private var activeConfirmDialog: AlertDialog? = null
-    private var activeErrorDialog: AlertDialog? = null
+    private val palette = ConnectionPalette(context)
+    private val liveStatusPillDrawable = palette.roundedRect(0, radiusDp = 12f)
+    private val activeDialogs = LinkedHashSet<AlertDialog>()
     private var activeDetailSheet: DetailSheetHolder? = null
-
+    private var cleanedUp = false
     private var allRows: List<ConnectionRow> = emptyList()
-    private var visibleCount: Int = 0
-    private var query: String = ""
-    private var searchVisible: Boolean = false
-    private var animationsActive: Boolean = true
-    private var cleanedUp: Boolean = false
-
-    private var hasInitialSnapshot: Boolean = false
-    private var prevSnapshotTimeMs: Long = 0L
-    private var prevUploadTotal: Long = 0L
-    private var prevDownloadTotal: Long = 0L
-    private var prevConnStats: Map<String, LongArray> = emptyMap()
-
-    private var snapshotGeneration: Long = 0L
-    private var filterGeneration: Long = 0L
-    private var filterJob: Job? = null
-    private var isUserScrolling: Boolean = false
-    private var pendingScrollUpdate: PendingListUpdate? = null
+    private var visibleCount = 0; private var query = ""; private var searchVisible = false
+    private var animationsActive = true; private var prevSnapshot: SnapshotPrev? = null
+    private var snapshotGeneration = 0L; private var filterGeneration = 0L; private var filterJob: Job? = null
+    private var isUserScrolling = false; private var pendingScrollUpdate: PendingListUpdate? = null
 
     @Volatile
     var autoRefresh: Boolean = true
         private set
 
-    private val adapter = ConnectionAdapter(
-        context = context,
-        onClick = ::showDetailSheet,
-        onClose = { item -> requests.trySend(Request.CloseOne(item.id)) }
-    )
+    private val adapter = ConnectionAdapter(context, palette, ::showDetailSheet) { requests.trySend(Request.CloseOne(it.id)) }
+    private val footerDownValue: TextView; private val footerUpValue: TextView; private val footerMemValue: TextView
 
     init {
-        binding.self = this
-        binding.activityBarLayout.applyFrom(context)
-
-        binding.pageRoot.setBackgroundColor(pageCanvasColor)
-        binding.activityBarLayout.setBackgroundColor(pageCanvasColor)
-
-        binding.searchCard.background = makeRoundedCard(cardBgColor, cardStrokeColor, 12f)
-
-        binding.telemetryCard.background = makeRoundedCard(cardBgColor, cardStrokeColor, 16f)
-        binding.telemetryCard.elevation = if (isDarkSurface) 0f else density * 1f
-
-        binding.liveStatusPill.background = liveStatusPillDrawable
-
-        binding.speedDownView.background = makeRoundedCard(
-            bgColor = ColorUtils.setAlphaComponent(downloadColor, if (isDarkSurface) 36 else 22),
-            strokeColor = Color.TRANSPARENT,
-            radiusDp = 10f,
-        )
-        binding.speedDownView.setTextColor(downloadColor)
-        binding.speedDownView.text = "↓ ${formatByteSpeed(0L)}"
-
-        binding.speedUpView.background = makeRoundedCard(
-            bgColor = ColorUtils.setAlphaComponent(uploadColor, if (isDarkSurface) 36 else 22),
-            strokeColor = Color.TRANSPARENT,
-            radiusDp = 10f,
-        )
-        binding.speedUpView.setTextColor(uploadColor)
-        binding.speedUpView.text = "↑ ${formatByteSpeed(0L)}"
-
-        binding.telemetryFooterDivider.setBackgroundColor(innerHairlineColor)
-        binding.footerSep1.setBackgroundColor(innerHairlineColor)
-        binding.footerSep2.setBackgroundColor(innerHairlineColor)
-        binding.footerDownLabel.setTextColor(mutedTextColor)
-        binding.footerUpLabel.setTextColor(mutedTextColor)
-        binding.footerMemLabel.setTextColor(mutedTextColor)
-
-        binding.recyclerView.apply {
-            layoutManager = LinearLayoutManager(context)
-            adapter = this@ConnectionsDesign.adapter
-            itemAnimator = DefaultItemAnimator().apply {
-                supportsChangeAnimations = false
-                addDuration = 220L
-                removeDuration = 180L
-                moveDuration = 200L
-            }
-            setHasFixedSize(true)
-            setItemViewCacheSize(8)
-            recycledViewPool.setMaxRecycledViews(0, 16)
-            addOnScrollListener(object : RecyclerView.OnScrollListener() {
-                override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
+        binding.apply {
+            self = this@ConnectionsDesign
+            activityBarLayout.applyFrom(context)
+            pageRoot.setBackgroundColor(palette.pageCanvas); activityBarLayout.setBackgroundColor(palette.pageCanvas)
+            searchInput.background = palette.roundedRect(palette.cardBg, palette.cardStroke, 12f)
+            telemetryCard.background = palette.roundedRect(palette.cardBg, palette.cardStroke, 16f)
+            telemetryCard.elevation = if (palette.isDark) 0f else palette.density
+            liveStatusPill.background = liveStatusPillDrawable
+            styleHeaderPill(speedDownView, palette.download, "↓"); styleHeaderPill(speedUpView, palette.upload, "↑")
+            telemetryFooterDivider.setBackgroundColor(palette.hairline)
+            footerDownValue = telemetryFooter.addStatColumn(palette, R.string.connection_download, false)
+            footerUpValue = telemetryFooter.addStatColumn(palette, R.string.connection_upload, true)
+            footerMemValue = telemetryFooter.addStatColumn(palette, R.string.connection_core_memory, true)
+            recyclerView.setupFastList(adapter, activityBarLayout, DefaultItemAnimator().apply {
+                supportsChangeAnimations = false; addDuration = 220L; removeDuration = 180L; moveDuration = 200L
+            })
+            recyclerView.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+                override fun onScrollStateChanged(rv: RecyclerView, newState: Int) {
                     val scrolling = newState != RecyclerView.SCROLL_STATE_IDLE
                     if (isUserScrolling == scrolling) return
                     isUserScrolling = scrolling
                     if (!scrolling && !cleanedUp) {
-                        val pending = pendingScrollUpdate ?: return
-                        pendingScrollUpdate = null
-                        if (this@ConnectionsDesign.adapter.items === pending.oldItems) {
-                            commitListUpdate(pending.newItems, pending.diffResult)
-                        } else {
-                            applyFilter()
-                        }
+                        val p = pendingScrollUpdate ?: return; pendingScrollUpdate = null
+                        if (adapter.items === p.oldItems) commitListUpdate(p.newItems, p.diffResult) else applyFilter()
                     }
                 }
             })
-            bindAppBarElevation(binding.activityBarLayout)
-        }
-
-        binding.searchInput.doAfterTextChanged {
-            val next = it?.toString()?.trim().orEmpty()
-            if (next == query) return@doAfterTextChanged
-            query = next
-            applyFilter()
-        }
-
-        binding.refreshToggleView.alpha = if (autoRefresh) 1.0f else 0.4f
-        updateLiveIndicator()
-        renderTotals(ConnectionSnapshot())
-
-        val lifecycleJob = Job(coroutineContext[Job])
-        lifecycleJob.invokeOnCompletion {
-            if (Looper.myLooper() == Looper.getMainLooper()) {
-                cleanup()
-            } else {
-                Handler(Looper.getMainLooper()).post { cleanup() }
+            searchInput.doAfterTextChanged {
+                val next = it?.toString()?.trim().orEmpty()
+                if (next != query) { query = next; applyFilter() }
             }
+            refreshToggleView.alpha = if (autoRefresh) 1.0f else 0.4f
         }
+        updateLiveIndicator(); renderTotals(ConnectionSnapshot()); doOnDestroyMain(::cleanup)
+    }
+
+    private fun styleHeaderPill(v: TextView, color: Int, arrow: String) {
+        v.background = palette.roundedRect(palette.alpha(color, 36, 22), radiusDp = 10f)
+        v.setTextColor(color); v.text = "$arrow ${formatByteSpeed(0L)}"
+    }
+
+    private fun stopAnimations() {
+        binding.sparklineView.cancelAnimations(); binding.recyclerView.itemAnimator?.endAnimations()
+        binding.recyclerView.children.forEach { (binding.recyclerView.getChildViewHolder(it) as? ConnectionAdapter.Holder)?.cancelAnimators() }
+        activeDetailSheet?.cancelAnimators()
     }
 
     private fun cleanup() {
-        if (cleanedUp) return
-        cleanedUp = true
-        filterJob?.cancel()
-        filterJob = null
-        pendingScrollUpdate = null
-        binding.sparklineView.cancelAnimations()
-        binding.searchCard.animate().cancel()
-        binding.refreshToggleView.animate().cancel()
-        binding.recyclerView.itemAnimator?.endAnimations()
-        binding.recyclerView.children.forEach { child ->
-            (binding.recyclerView.getChildViewHolder(child) as? ConnectionAdapter.Holder)?.cancelAnimators()
-        }
-        activeDetailSheet?.let { sheet ->
-            sheet.cancelAnimators()
-            sheet.dialog.dismiss()
-        }
-        activeDetailSheet = null
-        activeErrorDialog?.dismiss()
-        activeErrorDialog = null
-        activeConfirmDialog?.dismiss()
-        activeConfirmDialog = null
-        allRows = emptyList()
-        prevConnStats = emptyMap()
-        binding.recyclerView.adapter = null
-        adapter.clear()
+        if (cleanedUp) return; cleanedUp = true
+        filterJob?.cancel(); filterJob = null; pendingScrollUpdate = null
+        binding.searchInput.animate().cancel(); binding.refreshToggleView.animate().cancel()
+        stopAnimations()
+        activeDetailSheet?.dialog?.dismiss(); activeDetailSheet = null
+        activeDialogs.toList().forEach { it.dismiss() }; activeDialogs.clear()
+        allRows = emptyList(); prevSnapshot = null; binding.recyclerView.adapter = null; adapter.clear()
     }
 
-    private val isContextAlive: Boolean
-        get() {
-            val act = context as? android.app.Activity ?: return true
-            return !act.isFinishing && !act.isDestroyed
-        }
+    private val isContextAlive get() = (context as? Activity)?.let { !it.isFinishing && !it.isDestroyed } ?: true
 
     suspend fun patchSnapshot(snapshot: ConnectionSnapshot) {
-        val inputs = withContext(Dispatchers.Main.immediate) {
+        val state = withContext(Dispatchers.Main.immediate) {
             if (cleanedUp) return@withContext null
-            val sGen = ++snapshotGeneration
-            val fGen = ++filterGeneration
-            filterJob?.cancel()
-            filterJob = null
-            SnapshotInputs(
-                snapshotGen = sGen,
-                filterGen = fGen,
-                nowMs = SystemClock.elapsedRealtime(),
-                prevHasInitial = hasInitialSnapshot,
-                prevTimeMs = prevSnapshotTimeMs,
-                prevUpTotal = prevUploadTotal,
-                prevDownTotal = prevDownloadTotal,
-                prevStats = prevConnStats,
-                query = query,
-                oldDisplayed = adapter.items,
-            )
+            filterJob?.cancel(); filterJob = null
+            Triple(longArrayOf(++snapshotGeneration, ++filterGeneration, SystemClock.elapsedRealtime()), prevSnapshot, query to adapter.items)
         } ?: return
-
+        val sGen = state.first[0]; val fGen = state.first[1]; val nowMs = state.first[2]
+        val prev = state.second; val (q, oldDisplayed) = state.third
         val computed = withContext(Dispatchers.Default) {
-            val counterReset = inputs.prevHasInitial &&
-                (snapshot.uploadTotal < inputs.prevUpTotal || snapshot.downloadTotal < inputs.prevDownTotal)
-            val effectiveHasInitial = inputs.prevHasInitial && !counterReset
-
-            val elapsedMs = if (effectiveHasInitial) {
-                (inputs.nowMs - inputs.prevTimeMs).coerceAtLeast(100L)
-            } else {
-                0L
+            val reset = prev != null && (snapshot.uploadTotal < prev.upTotal || snapshot.downloadTotal < prev.downTotal)
+            val eff = if (reset) null else prev
+            val dt = eff?.let { (nowMs - it.timeMs).coerceAtLeast(100L) } ?: 0L
+            fun rate(delta: Long, win: Long) = (delta.coerceAtLeast(0L) * 1000L) / win
+            fun connRate(cur: Long, prevVal: Long?) = when {
+                eff != null && prevVal != null -> rate(cur - prevVal, dt)
+                eff != null -> rate(cur, dt.coerceAtLeast(500L))
+                else -> 0L
             }
-
-            val globalUpSpeed: Long
-            val globalDownSpeed: Long
-            if (effectiveHasInitial) {
-                val deltaUp = (snapshot.uploadTotal - inputs.prevUpTotal).coerceAtLeast(0L)
-                val deltaDown = (snapshot.downloadTotal - inputs.prevDownTotal).coerceAtLeast(0L)
-                globalUpSpeed = (deltaUp * 1000L) / elapsedMs
-                globalDownSpeed = (deltaDown * 1000L) / elapsedMs
-            } else {
-                globalUpSpeed = 0L
-                globalDownSpeed = 0L
-            }
-
+            val gUp = if (eff != null) rate(snapshot.uploadTotal - eff.upTotal, dt) else 0L
+            val gDown = if (eff != null) rate(snapshot.downloadTotal - eff.downTotal, dt) else 0L
             val conns = snapshot.connections
-            val rows = ArrayList<ConnectionRow>(conns.size)
-            val rowsById = HashMap<String, ConnectionRow>(conns.size)
-            val nextStats = HashMap<String, LongArray>(conns.size)
-
+            val rows = ArrayList<ConnectionRow>(conns.size); val byId = HashMap<String, ConnectionRow>(conns.size); val stats = HashMap<String, LongArray>(conns.size)
             for (item in conns) {
-                val prev = if (effectiveHasInitial) inputs.prevStats[item.id] else null
-                val upSpeed: Long
-                val downSpeed: Long
-
-                if (effectiveHasInitial && prev != null) {
-                    val dUp = (item.upload - prev[0]).coerceAtLeast(0L)
-                    val dDown = (item.download - prev[1]).coerceAtLeast(0L)
-                    upSpeed = (dUp * 1000L) / elapsedMs
-                    downSpeed = (dDown * 1000L) / elapsedMs
-                } else if (effectiveHasInitial) {
-                    val windowMs = elapsedMs.coerceAtLeast(500L)
-                    upSpeed = (item.upload.coerceAtLeast(0L) * 1000L) / windowMs
-                    downSpeed = (item.download.coerceAtLeast(0L) * 1000L) / windowMs
-                } else {
-                    upSpeed = 0L
-                    downSpeed = 0L
-                }
-
-                nextStats[item.id] = longArrayOf(item.upload, item.download)
-
-                val row = ConnectionRow(
-                    item = item,
-                    upSpeed = upSpeed,
-                    downSpeed = downSpeed,
-                )
-                rows.add(row)
-                rowsById[item.id] = row
+                val p = eff?.stats?.get(item.id); stats[item.id] = longArrayOf(item.upload, item.download)
+                ConnectionRow(item, connRate(item.upload, p?.get(0)), connRate(item.download, p?.get(1))).also { rows.add(it); byId[item.id] = it }
             }
-
-            val filtered = filterRows(rows, inputs.query)
-            val diffResult = ConnectionAdapter.calculateDiff(inputs.oldDisplayed, filtered)
-
-            SnapshotComputation(
-                counterReset = counterReset,
-                globalUpSpeed = globalUpSpeed,
-                globalDownSpeed = globalDownSpeed,
-                rows = rows,
-                rowsById = rowsById,
-                nextStats = nextStats,
-                filtered = filtered,
-                diffResult = diffResult,
-            )
+            val filtered = filterRows(rows, q)
+            SnapshotComputation(reset, gUp, gDown, rows, byId, stats, filtered, ConnectionAdapter.calculateDiff(oldDisplayed, filtered))
         }
-
         withContext(Dispatchers.Main.immediate) {
-            if (cleanedUp || inputs.snapshotGen != snapshotGeneration) return@withContext
-
-            if (computed.counterReset) {
-                binding.sparklineView.reset()
-            }
-
-            prevConnStats = computed.nextStats
-            prevSnapshotTimeMs = inputs.nowMs
-            prevUploadTotal = snapshot.uploadTotal
-            prevDownloadTotal = snapshot.downloadTotal
-            hasInitialSnapshot = true
-
+            if (cleanedUp || sGen != snapshotGeneration) return@withContext
+            if (computed.counterReset) binding.sparklineView.reset()
+            prevSnapshot = SnapshotPrev(nowMs, snapshot.uploadTotal, snapshot.downloadTotal, computed.nextStats)
             allRows = computed.rows
-
             binding.speedDownView.text = "↓ ${formatByteSpeed(computed.globalDownSpeed)}"
             binding.speedUpView.text = "↑ ${formatByteSpeed(computed.globalUpSpeed)}"
             binding.sparklineView.push(computed.globalDownSpeed, computed.globalUpSpeed)
             renderTotals(snapshot)
-
-            val detail = activeDetailSheet
-            if (detail != null && !detail.closed) {
-                val liveRow = computed.rowsById[detail.connectionId]
-                if (liveRow != null) {
-                    detail.updateLive(liveRow)
-                } else {
-                    detail.markClosed()
-                }
-            }
-
-            if (inputs.filterGen == filterGeneration && adapter.items === inputs.oldDisplayed) {
-                if (isUserScrolling) {
-                    pendingScrollUpdate = PendingListUpdate(
-                        oldItems = inputs.oldDisplayed,
-                        newItems = computed.filtered,
-                        diffResult = computed.diffResult,
-                    )
-                } else {
-                    commitListUpdate(computed.filtered, computed.diffResult)
-                }
-            } else {
-                applyFilter()
-            }
+            activeDetailSheet?.takeIf { !it.closed }?.let { d -> computed.rowsById[d.connectionId]?.let(d::updateLive) ?: d.markClosed() }
+            if (fGen == filterGeneration) dispatchFilteredList(oldDisplayed, computed.filtered, computed.diffResult) else applyFilter()
         }
     }
 
-    fun setAnimationsActive(active: Boolean) {
-        if (animationsActive == active) return
-        animationsActive = active
-        if (!active) {
-            binding.sparklineView.cancelAnimations()
-            binding.recyclerView.itemAnimator?.endAnimations()
-            binding.recyclerView.children.forEach { child ->
-                (binding.recyclerView.getChildViewHolder(child) as? ConnectionAdapter.Holder)?.cancelAnimators()
-            }
-            activeDetailSheet?.cancelAnimators()
-        }
-    }
-
+    fun setAnimationsActive(active: Boolean) { if (animationsActive != active) { animationsActive = active; if (!active) stopAnimations() } }
     fun reEnableDetailClose(connectionId: String) {
-        val detail = activeDetailSheet ?: return
-        if (detail.connectionId == connectionId && !detail.closed) {
-            detail.binding.detailCloseButton.isEnabled = true
+        activeDetailSheet?.takeIf { it.connectionId == connectionId && !it.closed }?.binding?.detailCloseButton?.apply {
+            isEnabled = true; alpha = 1f
         }
     }
+    fun markDetailClosed(connectionId: String) { activeDetailSheet?.takeIf { it.connectionId == connectionId }?.markClosed() }
 
-    fun markDetailClosed(connectionId: String) {
-        val detail = activeDetailSheet ?: return
-        if (detail.connectionId == connectionId) {
-            detail.markClosed()
-        }
+    suspend fun showCloseFeedback(connectionId: String, resId: Int) = withContext(Dispatchers.Main.immediate) {
+        if (cleanedUp) return@withContext
+        detailSnackbarAnchor(connectionId)?.let { Snackbar.make(it, resId, Snackbar.LENGTH_SHORT).show() } ?: showToast(resId, ToastDuration.Short)
     }
 
-    suspend fun showCloseFeedback(connectionId: String, @StringRes resId: Int) {
-        withContext(Dispatchers.Main.immediate) {
-            if (cleanedUp) return@withContext
-            val anchor = activeDetailSheet
-                ?.takeIf { it.connectionId == connectionId && it.dialog.isShowing }
-                ?.binding
-                ?.root
-            if (anchor != null && anchor.isAttachedToWindow) {
-                Snackbar.make(anchor, resId, Snackbar.LENGTH_SHORT).show()
-            } else {
-                showToast(resId, ToastDuration.Short)
-            }
-        }
-    }
-
-    suspend fun showCloseFeedbackError(connectionId: String, exception: Exception) {
-        val message = exception.message ?: "Unknown"
-        withContext(Dispatchers.Main.immediate) {
-            if (cleanedUp) return@withContext
-            val anchor = activeDetailSheet
-                ?.takeIf { it.connectionId == connectionId && it.dialog.isShowing }
-                ?.binding
-                ?.root
-            if (anchor != null && anchor.isAttachedToWindow) {
-                Snackbar.make(anchor, message, Snackbar.LENGTH_LONG)
-                    .setAction(R.string.detail) { view ->
-                        if (cleanedUp || !isContextAlive) return@setAction
-                        activeErrorDialog?.dismiss()
-                        val dialog = MaterialAlertDialogBuilder(view.context)
-                            .setTitle(R.string.error)
-                            .setMessage(message)
-                            .setCancelable(true)
-                            .setPositiveButton(R.string.ok) { _, _ -> }
-                            .create()
-                        dialog.setOnDismissListener {
-                            if (activeErrorDialog === dialog) activeErrorDialog = null
-                        }
-                        activeErrorDialog = dialog
-                        dialog.show()
-                    }
-                    .show()
-            } else {
-                showExceptionToast(exception)
-            }
-        }
-    }
-
-    private fun hideSoftKeyboard(view: View) {
-        view.clearFocus()
-        context.getSystemService<InputMethodManager>()
-            ?.hideSoftInputFromWindow(view.windowToken, 0)
+    suspend fun showCloseError(connectionId: String, exception: Exception) = withContext(Dispatchers.Main.immediate) {
+        if (cleanedUp) return@withContext
+        val msg = exception.message ?: "Unknown"
+        val anchor = detailSnackbarAnchor(connectionId)
+        if (anchor != null) {
+            Snackbar.make(anchor, msg, Snackbar.LENGTH_LONG).setAction(R.string.detail) {
+                activeDialogs.toList().forEach { d -> d.dismiss() }
+                showTrackedDialog(MaterialAlertDialogBuilder(it.context).setTitle(R.string.error).setMessage(msg).setCancelable(true).setPositiveButton(R.string.ok, null))
+            }.show()
+        } else showExceptionToast(msg)
     }
 
     fun toggleSearch() {
-        val searchCard = binding.searchCard
-        searchCard.animate().cancel()
-        val slideOffset = -density * 8f
-
-        searchVisible = !searchVisible
+        val input = binding.searchInput; input.animate().cancel()
+        val slide = -palette.density * 8f; searchVisible = !searchVisible
         if (!searchVisible) {
-            hideSoftKeyboard(binding.searchInput)
-            binding.searchInput.setText("")
-            searchCard.animate()
-                .alpha(0f)
-                .translationY(slideOffset)
-                .setDuration(140L)
-                .setInterpolator(DecelerateInterpolator())
-                .withEndAction {
-                    if (!searchVisible) {
-                        searchCard.visibility = View.GONE
-                        searchCard.alpha = 1f
-                        searchCard.translationY = 0f
-                    }
-                }
-                .start()
+            context.getSystemService<InputMethodManager>()?.hideSoftInputFromWindow(input.windowToken, 0)
+            input.clearFocus(); input.setText("")
         } else {
-            searchCard.alpha = 0f
-            searchCard.translationY = slideOffset
-            searchCard.visibility = View.VISIBLE
-            binding.searchInput.requestFocus()
-            searchCard.animate()
-                .alpha(1f)
-                .translationY(0f)
-                .setDuration(180L)
-                .setInterpolator(DecelerateInterpolator())
-                .start()
+            input.alpha = 0f; input.translationY = slide; input.visibility = View.VISIBLE; input.requestFocus()
         }
+        input.animate().alpha(if (searchVisible) 1f else 0f).translationY(if (searchVisible) 0f else slide)
+            .setDuration(if (searchVisible) 180L else 140L).setInterpolator(DecelerateInterpolator())
+            .withEndAction { if (!searchVisible) { input.visibility = View.GONE; input.alpha = 1f; input.translationY = 0f } }.start()
     }
 
     fun toggleAutoRefresh() {
         autoRefresh = !autoRefresh
         binding.refreshToggleView.animate().cancel()
-        binding.refreshToggleView.animate()
-            .alpha(if (autoRefresh) 1.0f else 0.4f)
-            .setDuration(160L)
-            .setInterpolator(DecelerateInterpolator())
-            .start()
-
+        binding.refreshToggleView.animate().alpha(if (autoRefresh) 1.0f else 0.4f).setDuration(160L).setInterpolator(DecelerateInterpolator()).start()
         updateLiveIndicator()
-
-        if (autoRefresh) {
-            requests.trySend(Request.Refresh)
-        }
+        if (autoRefresh) requests.trySend(Request.Refresh)
     }
 
     fun requestCloseAll() {
-        if (cleanedUp || !isContextAlive || activeConfirmDialog?.isShowing == true) return
-        val dialog = MaterialAlertDialogBuilder(context)
-            .setTitle(R.string.close_all_connections)
-            .setMessage(R.string.close_all_connections_confirm)
-            .setPositiveButton(R.string.ok) { _, _ ->
-                requests.trySend(Request.CloseAll)
-            }
-            .setNegativeButton(R.string.cancel, null)
-            .create()
-        dialog.setOnDismissListener {
-            if (activeConfirmDialog === dialog) activeConfirmDialog = null
-        }
-        activeConfirmDialog = dialog
-        dialog.show()
+        if (activeDialogs.any { it.isShowing }) return
+        showTrackedDialog(
+            MaterialAlertDialogBuilder(context).setTitle(R.string.close_all_connections).setMessage(R.string.close_all_connections_confirm)
+                .setPositiveButton(R.string.ok) { _, _ -> requests.trySend(Request.CloseAll) }.setNegativeButton(R.string.cancel, null)
+        )
     }
 
+    private fun showTrackedDialog(builder: MaterialAlertDialogBuilder) {
+        if (cleanedUp || !isContextAlive) return
+        val d = builder.create(); d.setOnDismissListener { activeDialogs.remove(d) }; activeDialogs.add(d); d.show()
+    }
+
+    private fun detailSnackbarAnchor(id: String) =
+        activeDetailSheet?.takeIf { it.connectionId == id && it.dialog.isShowing && it.binding.root.isAttachedToWindow }?.binding?.root
+
     private fun updateLivePillText() {
-        val statusText = context.getString(
-            if (autoRefresh) R.string.connections_live else R.string.connections_paused
-        )
-        val countText = context.getString(R.string.connections_active_count, visibleCount)
-        binding.liveStatusPill.text = "$statusText · $countText"
+        val status = context.getString(if (autoRefresh) R.string.connections_live else R.string.connections_paused)
+        binding.liveStatusPill.text = "$status · ${context.getString(R.string.connections_active_count, visibleCount)}"
     }
 
     private fun updateLiveIndicator() {
-        updateLivePillText()
-
-        if (autoRefresh) {
-            liveStatusPillDrawable.setColor(
-                ColorUtils.setAlphaComponent(downloadColor, if (isDarkSurface) 38 else 24)
-            )
-            liveStatusPillDrawable.setStroke(
-                (density * 0.75f).toInt().coerceAtLeast(1),
-                ColorUtils.setAlphaComponent(downloadColor, if (isDarkSurface) 88 else 56)
-            )
-            binding.liveStatusPill.setTextColor(downloadColor)
-            binding.liveStatusPill.alpha = 1f
-        } else {
-            liveStatusPillDrawable.setColor(mutedPillBgColor)
-            liveStatusPillDrawable.setStroke(0, Color.TRANSPARENT)
-            binding.liveStatusPill.setTextColor(mutedTextColor)
-            binding.liveStatusPill.alpha = 1f
-        }
-        binding.sparklineView.setPaused(!autoRefresh)
+        updateLivePillText(); palette.styleStatusPill(liveStatusPillDrawable, binding.liveStatusPill, autoRefresh)
+        binding.liveStatusPill.alpha = 1f; binding.sparklineView.setPaused(!autoRefresh)
     }
 
-    private fun filterRows(rows: List<ConnectionRow>, q: String): List<ConnectionRow> {
-        if (q.isEmpty()) return rows
-        return rows.filter { row ->
-            val item = row.item
-            item.host.contains(q, ignoreCase = true) ||
-                item.destinationIP.contains(q, ignoreCase = true) ||
-                item.process.contains(q, ignoreCase = true) ||
-                item.rule.contains(q, ignoreCase = true) ||
-                item.rulePayload.contains(q, ignoreCase = true) ||
-                item.chains.any { it.contains(q, ignoreCase = true) }
-        }
+    private fun filterRows(rows: List<ConnectionRow>, q: String) = if (q.isEmpty()) rows else rows.filter { (i) ->
+        i.host.contains(q, true) || i.destinationIP.contains(q, true) || i.process.contains(q, true) ||
+            i.rule.contains(q, true) || i.rulePayload.contains(q, true) || i.chains.any { it.contains(q, true) }
     }
 
     private fun applyFilter() {
         if (cleanedUp) return
-        val gen = ++filterGeneration
-        filterJob?.cancel()
-        val sourceRows = allRows
-        val q = query
-        val oldDisplayed = adapter.items
-
+        val gen = ++filterGeneration; filterJob?.cancel()
+        val src = allRows; val q = query; val old = adapter.items
         filterJob = launch(Dispatchers.Default) {
-            val filtered = filterRows(sourceRows, q)
-            val diffResult = ConnectionAdapter.calculateDiff(oldDisplayed, filtered)
-            withContext(Dispatchers.Main.immediate) {
-                if (cleanedUp || gen != filterGeneration) return@withContext
-                if (isUserScrolling) {
-                    pendingScrollUpdate = PendingListUpdate(oldDisplayed, filtered, diffResult)
-                } else if (adapter.items === oldDisplayed) {
-                    commitListUpdate(filtered, diffResult)
-                } else {
-                    applyFilter()
-                }
-            }
+            val filtered = filterRows(src, q); val diff = ConnectionAdapter.calculateDiff(old, filtered)
+            withContext(Dispatchers.Main.immediate) { if (!cleanedUp && gen == filterGeneration) dispatchFilteredList(old, filtered, diff) }
         }
     }
 
-    private fun commitListUpdate(filtered: List<ConnectionRow>, diffResult: DiffUtil.DiffResult) {
-        pendingScrollUpdate = null
-        adapter.applyDiff(filtered, diffResult)
-        binding.emptyView.visibility = if (filtered.isEmpty()) View.VISIBLE else View.GONE
-        visibleCount = filtered.size
-        updateLivePillText()
+    private fun dispatchFilteredList(old: List<ConnectionRow>, filtered: List<ConnectionRow>, diff: DiffUtil.DiffResult) {
+        if (adapter.items !== old) applyFilter()
+        else if (isUserScrolling) pendingScrollUpdate = PendingListUpdate(old, filtered, diff)
+        else commitListUpdate(filtered, diff)
     }
 
-    private fun renderTotals(snapshot: ConnectionSnapshot) {
-        binding.footerDownValue.text = formatByteSize(snapshot.downloadTotal)
-        binding.footerUpValue.text = formatByteSize(snapshot.uploadTotal)
-        binding.footerMemValue.text = formatByteSize(snapshot.memory)
+    private fun commitListUpdate(filtered: List<ConnectionRow>, diff: DiffUtil.DiffResult) {
+        pendingScrollUpdate = null; adapter.applyDiff(filtered, diff)
+        binding.emptyView.visibility = if (filtered.isEmpty()) View.VISIBLE else View.GONE
+        visibleCount = filtered.size; updateLivePillText()
+    }
+
+    private fun renderTotals(s: ConnectionSnapshot) {
+        footerDownValue.text = formatByteSize(s.downloadTotal); footerUpValue.text = formatByteSize(s.uploadTotal); footerMemValue.text = formatByteSize(s.memory)
     }
 
     private fun showDetailSheet(row: ConnectionRow) {
-        if (!isContextAlive || activeDetailSheet?.dialog?.isShowing == true || activeConfirmDialog?.isShowing == true) {
-            return
-        }
-
+        if (cleanedUp || !isContextAlive || activeDetailSheet?.dialog?.isShowing == true || activeDialogs.any { it.isShowing }) return
         val dialog = AppBottomSheetDialog(context)
         val sheetBinding = DialogConnectionDetailBinding.inflate(dialog.layoutInflater)
         dialog.setContentView(sheetBinding.root)
-
-        val holder = DetailSheetHolder(
-            connectionId = row.item.id,
-            dialog = dialog,
-            binding = sheetBinding,
-            initialRow = row,
-        )
-
-        dialog.setOnDismissListener {
-            holder.cancelAnimators()
-            if (activeDetailSheet === holder) {
-                activeDetailSheet = null
-            }
-        }
-
-        activeDetailSheet = holder
-        dialog.show()
+        val holder = DetailSheetHolder(row.item.id, dialog, sheetBinding, row)
+        dialog.setOnDismissListener { holder.cancelAnimators(); if (activeDetailSheet === holder) activeDetailSheet = null }
+        activeDetailSheet = holder; dialog.show()
     }
 
-    private fun makeRoundedCard(bgColor: Int, strokeColor: Int, radiusDp: Float): GradientDrawable {
-        return GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = density * radiusDp
-            setColor(bgColor)
-            if (strokeColor != Color.TRANSPARENT) {
-                setStroke((density * 0.9f).toInt().coerceAtLeast(1), strokeColor)
-            }
-        }
-    }
-
-    private fun makeInsetHairlineDivider(insetDp: Float): InsetDrawable {
-        val line = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            setSize(0, (density * 0.65f).toInt().coerceAtLeast(1))
-            setColor(innerHairlineColor)
-        }
-        val insetPx = (density * insetDp).toInt()
-        return InsetDrawable(line, insetPx, 0, insetPx, 0)
-    }
-
-    private fun copyValue(label: String, value: String, snackbarAnchor: View?) {
+    private fun copyValue(label: String, value: String, anchor: View?) {
         if (value.isEmpty()) return
-        val clip = ClipData.newPlainText(label, value)
-        context.getSystemService<ClipboardManager>()?.setPrimaryClip(clip)
-        if (snackbarAnchor != null && snackbarAnchor.isAttachedToWindow) {
-            Snackbar.make(snackbarAnchor, R.string.copied, Snackbar.LENGTH_SHORT).show()
-        } else {
-            launch { showToast(R.string.copied, ToastDuration.Short) }
-        }
+        context.getSystemService<ClipboardManager>()?.setPrimaryClip(ClipData.newPlainText(label, value))
+        if (anchor != null && anchor.isAttachedToWindow) Snackbar.make(anchor, R.string.copied, Snackbar.LENGTH_SHORT).show()
+        else launch { showToast(R.string.copied, ToastDuration.Short) }
     }
 
-    private fun formatAllDetails(item: ConnectionItem): String {
-        return buildString {
-            appendLine("Target: ${item.displayTarget}")
-            if (item.host.isNotBlank() && item.destinationIP.isNotEmpty() && item.destinationIP != item.host) {
-                appendLine("Dest IP: ${formatHostPort(item.destinationIP, item.destinationPort)}")
-            }
-            if (item.sourceIP.isNotEmpty()) {
-                appendLine("Source: ${formatHostPort(item.sourceIP, item.sourcePort)}")
-            }
-            appendLine("Protocol: ${formatProtocol(item)}")
-            if (item.process.isNotEmpty()) {
-                appendLine("Process: ${item.process}")
-            }
-            appendLine("Rule: ${item.displayRule}")
-            if (item.chains.isNotEmpty()) {
-                appendLine("Chain: ${item.displayChain}")
-            }
-            if (item.id.isNotEmpty()) {
-                appendLine("ID: ${item.id}")
-            }
-            appendLine("Traffic: ↓ ${formatByteSize(item.download)} / ↑ ${formatByteSize(item.upload)}")
-            if (item.start > 0L) {
-                append("Started: ${Date(item.start).format(context)}")
-            }
-        }.trimEnd()
-    }
+    private fun formatAllDetails(item: ConnectionItem) = buildString {
+        for (f in DETAIL_FIELDS) { val v = f.valueOf(context, item); if (f.alwaysShow || v.isNotEmpty()) appendLine("${f.exportLabel}: $v") }
+        append("Traffic: ↓ ${formatByteSize(item.download)} / ↑ ${formatByteSize(item.upload)}")
+    }.trimEnd()
 
-    private fun formatHostPort(host: String, port: Int): String {
-        if (port <= 0) return host
-        val addr = if (host.contains(':') && !host.startsWith('[')) "[$host]" else host
-        return "$addr:$port"
-    }
-
-    private fun formatProtocol(item: ConnectionItem): String {
-        val net = item.network.uppercase(Locale.US)
-        return when {
-            net.isNotEmpty() && item.type.isNotEmpty() -> "$net · ${item.type}"
-            net.isNotEmpty() -> net
-            else -> item.type
-        }
+    private fun MaterialButton.tint(bg: Int, fg: Int) {
+        backgroundTintList = ColorStateList.valueOf(bg)
+        setTextColor(fg)
+        rippleColor = ColorStateList.valueOf(palette.alpha(fg, 44, 30))
     }
 
     private inner class DetailSheetHolder(
-        val connectionId: String,
-        val dialog: AppBottomSheetDialog,
-        val binding: DialogConnectionDetailBinding,
-        initialRow: ConnectionRow,
+        val connectionId: String, val dialog: AppBottomSheetDialog, val binding: DialogConnectionDetailBinding, initialRow: ConnectionRow,
     ) {
-        var lastItem: ConnectionItem = initialRow.item
-            private set
-        var closed: Boolean = false
-            private set
-
-        private val protocolChipDrawable = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = density * 10f
-        }
-        private val statusPillDrawable = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = density * 12f
-            setColor(ColorUtils.setAlphaComponent(downloadColor, if (isDarkSurface) 38 else 24))
-            setStroke(
-                (density * 0.75f).toInt().coerceAtLeast(1),
-                ColorUtils.setAlphaComponent(downloadColor, if (isDarkSurface) 88 else 56)
-            )
+        var lastItem = initialRow.item; private set
+        var closed = false; private set
+        private var lastDuration = ""
+        private val protoBg = palette.roundedRect(0, radiusDp = 10f)
+        private val statusBg = palette.roundedRect(0, radiusDp = 12f)
+        private val downMetric = binding.detailMetricsRow.addLiveMetricColumn(palette, "↓ ${context.getString(R.string.connection_download)}", palette.download, false)
+        private val upMetric = binding.detailMetricsRow.addLiveMetricColumn(palette, "↑ ${context.getString(R.string.connection_upload)}", palette.upload, true)
+        private val fieldRows = DETAIL_FIELDS.map { f ->
+            binding.detailFieldsCard.addDetailRow(palette, f.labelRes, f.style) { copyValue(f.clipLabel, f.valueOf(context, lastItem), binding.root) }
         }
 
         init {
-            binding.detailProtocolChip.background = protocolChipDrawable
-            binding.detailStatusPill.background = statusPillDrawable
-            binding.detailStatusPill.alpha = 1f
-            binding.detailStatusText.setTextColor(downloadColor)
-            binding.detailDurationView.setTextColor(
-                ColorUtils.setAlphaComponent(downloadColor, if (isDarkSurface) 220 else 200)
-            )
-
-            binding.detailMonitorCard.background = makeRoundedCard(sheetInsetBgColor, sheetInsetStrokeColor, 16f)
-            binding.detailMetricVDivider.setBackgroundColor(innerHairlineColor)
-            binding.detailMonitorHDivider.setBackgroundColor(innerHairlineColor)
-
-            binding.detailFieldsCard.background = makeRoundedCard(sheetInsetBgColor, sheetInsetStrokeColor, 14f)
-            binding.detailFieldsCard.dividerDrawable = makeInsetHairlineDivider(14f)
-            binding.detailActionsDivider.setBackgroundColor(innerHairlineColor)
-
-            binding.detailDownLabel.text = "↓ ${context.getString(R.string.connection_download)}"
-            binding.detailDownLabel.setTextColor(downloadColor)
-            binding.detailUpLabel.text = "↑ ${context.getString(R.string.connection_upload)}"
-            binding.detailUpLabel.setTextColor(uploadColor)
-
-            binding.detailCopyTargetButton.backgroundTintList = ColorStateList.valueOf(tonalBtnBgColor)
-            binding.detailCopyTargetButton.setTextColor(tonalBtnTextColor)
-
-            binding.detailCopyAllButton.backgroundTintList = ColorStateList.valueOf(tonalBtnBgColor)
-            binding.detailCopyAllButton.setTextColor(tonalBtnTextColor)
-
-            binding.detailCloseButton.backgroundTintList = ColorStateList.valueOf(dangerTonalBgColor)
-            binding.detailCloseButton.setTextColor(dangerColor)
-
-            bindTapToCopy(binding.detailHeroTarget, "target") { lastItem.displayTarget }
-            bindTapToCopy(binding.detailRowTarget, "target") { lastItem.displayTarget }
-            bindTapToCopy(binding.detailRowDestIp, "dest_ip") {
-                formatHostPort(lastItem.destinationIP, lastItem.destinationPort)
-            }
-            bindTapToCopy(binding.detailRowSource, "source") {
-                formatHostPort(lastItem.sourceIP, lastItem.sourcePort)
-            }
-            bindTapToCopy(binding.detailRowType, "protocol") { formatProtocol(lastItem) }
-            bindTapToCopy(binding.detailRowProcess, "process") { lastItem.process }
-            bindTapToCopy(binding.detailRowRule, "rule") { lastItem.displayRule }
-            bindTapToCopy(binding.detailRowChain, "chain") { lastItem.displayChain }
-            bindTapToCopy(binding.detailRowId, "id") { lastItem.id }
-            bindTapToCopy(binding.detailRowStarted, "started") {
-                if (lastItem.start > 0L) Date(lastItem.start).format(context) else ""
-            }
-
-            binding.detailCopyTargetButton.setOnClickListener {
-                copyValue("target", lastItem.displayTarget, binding.root)
-            }
-            binding.detailCopyAllButton.setOnClickListener {
-                copyValue("connection", formatAllDetails(lastItem), binding.root)
-            }
-            binding.detailCloseButton.setOnClickListener {
-                if (!closed) {
-                    binding.detailCloseButton.isEnabled = false
-                    requests.trySend(Request.CloseOne(connectionId))
+            binding.apply {
+                detailProtocolChip.background = protoBg; detailStatusPill.background = statusBg
+                palette.styleStatusPill(statusBg, detailStatusPill, true)
+                detailMonitorCard.background = palette.roundedRect(palette.sheetInsetBg, palette.sheetInsetStroke, 16f)
+                detailMonitorHDivider.setBackgroundColor(palette.hairline); detailActionsDivider.setBackgroundColor(palette.hairline)
+                detailFieldsCard.background = palette.roundedRect(palette.sheetInsetBg, palette.sheetInsetStroke, 14f)
+                detailFieldsCard.dividerDrawable = palette.insetHairline(14f)
+                detailCopyTargetButton.tint(palette.tonalBtnBg, palette.tonalBtnText)
+                detailCopyAllButton.tint(palette.tonalBtnBg, palette.tonalBtnText)
+                detailCloseButton.tint(palette.dangerTonalBg, palette.danger)
+                detailHeroTarget.setOnClickListener { copyValue("target", lastItem.displayTarget, root) }
+                detailCopyTargetButton.setOnClickListener { copyValue("target", lastItem.displayTarget, root) }
+                detailCopyAllButton.setOnClickListener { copyValue("connection", formatAllDetails(lastItem), root) }
+                detailCloseButton.setOnClickListener {
+                    if (!closed) { detailCloseButton.isEnabled = false; detailCloseButton.alpha = 0.42f; requests.trySend(Request.CloseOne(connectionId)) }
                 }
             }
-
-            bindStaticFields(initialRow.item)
-            updateLive(initialRow)
-        }
-
-        private fun bindTapToCopy(rowView: View, label: String, provider: () -> String) {
-            rowView.setOnClickListener {
-                copyValue(label, provider(), binding.root)
-            }
+            bindStaticFields(initialRow.item); updateLive(initialRow)
         }
 
         private fun bindStaticFields(item: ConnectionItem) {
-            val proto = formatProtocol(item)
-            val net = item.network.uppercase(Locale.US)
-            val protoAccent = when (net) {
-                "TCP" -> downloadColor
-                "UDP" -> uploadColor
-                else -> mutedTextColor
+            val accent = palette.protocolAccent(item.network)
+            binding.detailProtocolChip.text = formatProtocol(item); binding.detailProtocolChip.setTextColor(accent)
+            protoBg.setColor(palette.alpha(accent, 38, 24)); binding.detailHeroTarget.text = item.displayTarget
+            for (i in DETAIL_FIELDS.indices) {
+                val f = DETAIL_FIELDS[i]; val v = f.valueOf(context, item); val (rowView, valView) = fieldRows[i]
+                val show = f.alwaysShow || v.isNotEmpty()
+                rowView.visibility = if (show) View.VISIBLE else View.GONE
+                if (show) valView.text = v
             }
-            binding.detailProtocolChip.text = proto
-            binding.detailProtocolChip.setTextColor(protoAccent)
-            protocolChipDrawable.setColor(
-                ColorUtils.setAlphaComponent(protoAccent, if (isDarkSurface) 38 else 24)
-            )
+        }
 
-            binding.detailHeroTarget.text = item.displayTarget
-            binding.detailValueTarget.text = item.displayTarget
-
-            if (item.host.isNotBlank() && item.destinationIP.isNotEmpty() && item.destinationIP != item.host) {
-                binding.detailRowDestIp.visibility = View.VISIBLE
-                binding.detailValueDestIp.text = formatHostPort(item.destinationIP, item.destinationPort)
-            } else {
-                binding.detailRowDestIp.visibility = View.GONE
-            }
-
-            if (item.sourceIP.isNotEmpty()) {
-                binding.detailRowSource.visibility = View.VISIBLE
-                binding.detailValueSource.text = formatHostPort(item.sourceIP, item.sourcePort)
-            } else {
-                binding.detailRowSource.visibility = View.GONE
-            }
-
-            binding.detailValueType.text = proto
-
-            if (item.process.isNotEmpty()) {
-                binding.detailRowProcess.visibility = View.VISIBLE
-                binding.detailValueProcess.text = item.process
-            } else {
-                binding.detailRowProcess.visibility = View.GONE
-            }
-
-            binding.detailValueRule.text = item.displayRule
-
-            if (item.chains.isNotEmpty()) {
-                binding.detailRowChain.visibility = View.VISIBLE
-                binding.detailValueChain.text = item.displayChain
-            } else {
-                binding.detailRowChain.visibility = View.GONE
-            }
-
-            if (item.id.isNotEmpty()) {
-                binding.detailRowId.visibility = View.VISIBLE
-                binding.detailValueId.text = item.id
-            } else {
-                binding.detailRowId.visibility = View.GONE
-            }
-
-            if (item.start > 0L) {
-                binding.detailRowStarted.visibility = View.VISIBLE
-                binding.detailValueStarted.text = Date(item.start).format(context)
-            } else {
-                binding.detailRowStarted.visibility = View.GONE
-            }
+        private fun renderStatusPill() {
+            val s = context.getString(if (closed) R.string.connection_status_closed else R.string.connection_status_active)
+            binding.detailStatusPill.text = if (lastDuration.isEmpty()) s else "$s · $lastDuration"
         }
 
         fun updateLive(row: ConnectionRow) {
             val item = row.item
-            if (item.displayTarget != lastItem.displayTarget ||
-                item.displayChain != lastItem.displayChain ||
-                item.displayRule != lastItem.displayRule
-            ) {
-                bindStaticFields(item)
-            }
+            if (item.displayTarget != lastItem.displayTarget || item.displayChain != lastItem.displayChain || item.displayRule != lastItem.displayRule) bindStaticFields(item)
             lastItem = item
-
-            binding.detailDownSpeedView.text = formatByteSpeed(row.downSpeed)
-            binding.detailDownTotalView.text = context.getString(
-                R.string.connection_total_prefix,
-                formatByteSize(item.download),
-            )
-            binding.detailUpSpeedView.text = formatByteSpeed(row.upSpeed)
-            binding.detailUpTotalView.text = context.getString(
-                R.string.connection_total_prefix,
-                formatByteSize(item.upload),
-            )
-
-            if (item.start > 0L) {
-                binding.detailDurationView.visibility = View.VISIBLE
-                binding.detailDurationView.text = "· ${formatDurationCompact(System.currentTimeMillis() - item.start)}"
-            } else {
-                binding.detailDurationView.visibility = View.GONE
-            }
-
-            binding.detailSparklineView.push(row.downSpeed, row.upSpeed)
+            downMetric.first.text = formatByteSpeed(row.downSpeed); downMetric.second.text = context.getString(R.string.connection_total_prefix, formatByteSize(item.download))
+            upMetric.first.text = formatByteSpeed(row.upSpeed); upMetric.second.text = context.getString(R.string.connection_total_prefix, formatByteSize(item.upload))
+            lastDuration = if (item.start > 0L) formatDurationCompact(System.currentTimeMillis() - item.start) else ""
+            renderStatusPill(); binding.detailSparklineView.push(row.downSpeed, row.upSpeed)
         }
 
         fun markClosed() {
-            if (closed) return
-            closed = true
-
-            statusPillDrawable.setColor(mutedPillBgColor)
-            statusPillDrawable.setStroke(0, Color.TRANSPARENT)
-            binding.detailStatusText.setText(R.string.connection_status_closed)
-            binding.detailStatusText.setTextColor(mutedTextColor)
-            binding.detailDurationView.setTextColor(mutedTextColor)
-
-            binding.detailDownSpeedView.text = formatByteSpeed(0L)
-            binding.detailUpSpeedView.text = formatByteSpeed(0L)
-            binding.detailSparklineView.push(0L, 0L)
-            binding.detailSparklineView.setPaused(true)
-
-            binding.detailCloseButton.isEnabled = false
-            binding.detailCloseButton.alpha = 0.42f
+            if (closed) return; closed = true
+            palette.styleStatusPill(statusBg, binding.detailStatusPill, false); renderStatusPill()
+            downMetric.first.text = formatByteSpeed(0L); upMetric.first.text = formatByteSpeed(0L)
+            binding.detailSparklineView.push(0L, 0L); binding.detailSparklineView.setPaused(true)
+            binding.detailCloseButton.isEnabled = false; binding.detailCloseButton.alpha = 0.42f
         }
 
-        fun cancelAnimators() {
-            binding.detailSparklineView.cancelAnimations()
-        }
+        fun cancelAnimators() = binding.detailSparklineView.cancelAnimations()
     }
 
-    private class SnapshotInputs(
-        val snapshotGen: Long,
-        val filterGen: Long,
-        val nowMs: Long,
-        val prevHasInitial: Boolean,
-        val prevTimeMs: Long,
-        val prevUpTotal: Long,
-        val prevDownTotal: Long,
-        val prevStats: Map<String, LongArray>,
-        val query: String,
-        val oldDisplayed: List<ConnectionRow>,
-    )
-
+    private class SnapshotPrev(val timeMs: Long, val upTotal: Long, val downTotal: Long, val stats: Map<String, LongArray>)
     private class SnapshotComputation(
-        val counterReset: Boolean,
-        val globalUpSpeed: Long,
-        val globalDownSpeed: Long,
-        val rows: List<ConnectionRow>,
-        val rowsById: Map<String, ConnectionRow>,
-        val nextStats: Map<String, LongArray>,
-        val filtered: List<ConnectionRow>,
-        val diffResult: DiffUtil.DiffResult,
+        val counterReset: Boolean, val globalUpSpeed: Long, val globalDownSpeed: Long, val rows: List<ConnectionRow>,
+        val rowsById: Map<String, ConnectionRow>, val nextStats: Map<String, LongArray>, val filtered: List<ConnectionRow>, val diffResult: DiffUtil.DiffResult,
+    )
+    private class PendingListUpdate(val oldItems: List<ConnectionRow>, val newItems: List<ConnectionRow>, val diffResult: DiffUtil.DiffResult)
+    private class DetailField(
+        @StringRes val labelRes: Int, val clipLabel: String, val exportLabel: String,
+        val style: Int = DETAIL_STYLE_NORMAL, val alwaysShow: Boolean = false, val valueOf: (Context, ConnectionItem) -> String,
     )
 
-    private class PendingListUpdate(
-        val oldItems: List<ConnectionRow>,
-        val newItems: List<ConnectionRow>,
-        val diffResult: DiffUtil.DiffResult,
-    )
+    companion object {
+        private val DETAIL_FIELDS = listOf(
+            DetailField(R.string.connection_field_target, "target", "Target", DETAIL_STYLE_MEDIUM, true) { _, i -> i.displayTarget },
+            DetailField(R.string.connection_field_dest_ip, "dest_ip", "Dest IP") { _, i ->
+                if (i.host.isNotBlank() && i.destinationIP.isNotEmpty() && i.destinationIP != i.host) formatHostPort(i.destinationIP, i.destinationPort) else ""
+            },
+            DetailField(R.string.connection_field_source, "source", "Source") { _, i -> if (i.sourceIP.isNotEmpty()) formatHostPort(i.sourceIP, i.sourcePort) else "" },
+            DetailField(R.string.connection_field_type, "protocol", "Protocol", alwaysShow = true) { _, i -> formatProtocol(i) },
+            DetailField(R.string.connection_field_process, "process", "Process") { _, i -> i.process },
+            DetailField(R.string.connection_field_rule, "rule", "Rule", alwaysShow = true) { _, i -> i.displayRule },
+            DetailField(R.string.connection_field_chain, "chain", "Chain", DETAIL_STYLE_ACCENT) { _, i -> if (i.chains.isNotEmpty()) i.displayChain else "" },
+            DetailField(R.string.connection_field_id, "id", "ID", DETAIL_STYLE_MONO) { _, i -> i.id },
+            DetailField(R.string.connection_field_started, "started", "Started") { ctx, i -> if (i.start > 0L) Date(i.start).format(ctx) else "" },
+        )
+    }
 }

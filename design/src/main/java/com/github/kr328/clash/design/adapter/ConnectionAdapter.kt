@@ -4,62 +4,34 @@ import android.animation.ArgbEvaluator
 import android.animation.ValueAnimator
 import android.content.Context
 import android.content.res.ColorStateList
-import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.RippleDrawable
 import android.os.SystemClock
-import android.view.View
-import android.view.ViewGroup
+import android.view.*
 import android.view.animation.DecelerateInterpolator
-import android.widget.ImageView
-import android.widget.TextView
-import androidx.core.graphics.ColorUtils
+import android.widget.*
+import androidx.appcompat.content.res.AppCompatResources
+import androidx.core.graphics.drawable.DrawableCompat
 import androidx.core.widget.ImageViewCompat
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import com.github.kr328.clash.core.model.ConnectionItem
 import com.github.kr328.clash.design.R
-import com.github.kr328.clash.design.util.formatByteSize
-import com.github.kr328.clash.design.util.formatByteSpeed
-import com.github.kr328.clash.design.util.layoutInflater
-import com.github.kr328.clash.design.util.resolveThemedColor
+import com.github.kr328.clash.design.util.*
 import java.util.Locale
 
-data class ConnectionRow(
-    val item: ConnectionItem,
-    val upSpeed: Long = 0L,
-    val downSpeed: Long = 0L,
-)
+data class ConnectionRow(val item: ConnectionItem, val upSpeed: Long = 0L, val downSpeed: Long = 0L)
 
-class ConnectionAdapter(
+internal class ConnectionAdapter(
     private val context: Context,
+    private val palette: ConnectionPalette,
     private val onClick: (ConnectionRow) -> Unit,
     private val onClose: (ConnectionItem) -> Unit,
 ) : RecyclerView.Adapter<ConnectionAdapter.Holder>() {
 
-    private val density = context.resources.displayMetrics.density
-    private val colorSurface = context.resolveThemedColor(com.google.android.material.R.attr.colorSurface)
-    private val isDarkSurface = ColorUtils.calculateLuminance(colorSurface) < 0.5
     private val cumulativeLabel = context.getString(R.string.connection_cumulative_label)
-    private val cardRippleColor = ColorStateList.valueOf(
-        ColorUtils.setAlphaComponent(
-            context.resolveThemedColor(com.google.android.material.R.attr.colorOnSurface),
-            if (isDarkSurface) 34 else 22
-        )
-    )
-
-    // Cohesive CMFA Sapphire-Blue & Indigo-Violet palette (zero green).
-    private val activeDownloadColor = if (isDarkSurface) 0xFF60A5FA.toInt() else 0xFF2563EB.toInt()
-    private val activeUploadColor = if (isDarkSurface) 0xFFA78BFA.toInt() else 0xFF6366F1.toInt()
-    private val cardBgColor = if (isDarkSurface) 0xFF1C212B.toInt() else 0xFFFFFFFF.toInt()
-    private val cardStrokeColor = if (isDarkSurface) 0xFF2B3342.toInt() else 0xFFE3E8F0.toInt()
-    private val idleBarColor = if (isDarkSurface) 0xFF333D4F.toInt() else 0xFFD0D9E8.toInt()
-    private val mutedBadgeTextColor = if (isDarkSurface) 0xFF94A3B8.toInt() else 0xFF64748B.toInt()
-    private val closeIconColor = if (isDarkSurface) 0xFF7B899E.toInt() else 0xFF8A96A8.toInt()
-    private val activeDownPillBg = ColorUtils.setAlphaComponent(activeDownloadColor, if (isDarkSurface) 38 else 24)
-    private val activeUpPillBg = ColorUtils.setAlphaComponent(activeUploadColor, if (isDarkSurface) 38 else 24)
-    private val idlePillBg = ColorUtils.setAlphaComponent(mutedBadgeTextColor, if (isDarkSurface) 34 else 22)
-
+    private val activeDownPillBg = palette.alpha(palette.download, 38, 24)
+    private val activeUpPillBg = palette.alpha(palette.upload, 38, 24)
+    private val idlePillBg = palette.alpha(palette.mutedText, 34, 22)
     private val argbEvaluator = ArgbEvaluator()
     private val stableIds = HashMap<String, Long>()
     private var nextStableId = 1L
@@ -67,351 +39,174 @@ class ConnectionAdapter(
     var items: List<ConnectionRow> = emptyList()
         private set
 
-    init {
-        setHasStableIds(true)
-    }
+    init { setHasStableIds(true) }
 
-    class Holder(root: View, density: Float, initialBarColor: Int) : RecyclerView.ViewHolder(root) {
-        val cardRoot: View = root.findViewById(R.id.card_root)
-        val activityBar: View = root.findViewById(R.id.activity_bar)
-        val targetView: TextView = root.findViewById(R.id.target_view)
-        val protocolBadgeView: TextView = root.findViewById(R.id.protocol_badge_view)
-        val metaView: TextView = root.findViewById(R.id.meta_view)
-        val chainView: TextView = root.findViewById(R.id.chain_view)
-        val usageIconView: ImageView = root.findViewById(R.id.usage_icon_view)
-        val trafficView: TextView = root.findViewById(R.id.traffic_view)
-        val speedDownView: TextView = root.findViewById(R.id.speed_down_view)
-        val speedUpView: TextView = root.findViewById(R.id.speed_up_view)
-        val closeView: ImageView = root.findViewById(R.id.close_view)
+    class Holder(val cardRoot: View, p: ConnectionPalette) : RecyclerView.ViewHolder(cardRoot) {
+        val activityBar: View = cardRoot.findViewById(R.id.activity_bar)
+        val targetView: TextView = cardRoot.findViewById(R.id.target_view)
+        val protocolBadgeView: TextView = cardRoot.findViewById(R.id.protocol_badge_view)
+        val metaView: TextView = cardRoot.findViewById(R.id.meta_view)
+        val chainView: TextView = cardRoot.findViewById(R.id.chain_view)
+        val trafficView: TextView = cardRoot.findViewById(R.id.traffic_view)
+        val speedDownView: TextView = cardRoot.findViewById(R.id.speed_down_view)
+        val speedUpView: TextView = cardRoot.findViewById(R.id.speed_up_view)
+        val closeView: ImageView = cardRoot.findViewById(R.id.close_view)
 
-        val activityBarDrawable = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = density * 2f
-            setColor(initialBarColor)
-        }
+        val activityBarBg = p.roundedRect(p.idleBar, radiusDp = 2f)
+        val protocolBadgeBg = p.roundedRect(0, radiusDp = 6f)
+        val downPillBg = p.roundedRect(0, radiusDp = 8f)
+        val upPillBg = p.roundedRect(0, radiusDp = 8f)
 
-        val protocolBadgeDrawable = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = density * 6f
-        }
-
-        val downSpeedPillDrawable = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = density * 8f
-        }
-
-        val upSpeedPillDrawable = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = density * 8f
-        }
-
-        var current: ConnectionRow? = null
-        var boundId: String? = null
-        var currentBarColor: Int = initialBarColor
-        var targetBarColor: Int = initialBarColor
+        var current: ConnectionRow? = null; var boundId: String? = null
+        var currentBarColor = p.idleBar; var targetBarColor = p.idleBar
         var barColorAnimator: ValueAnimator? = null
-        var lastDownActive: Int = -1
-        var lastUpActive: Int = -1
-        var lastDownSpeed: Long = -1L
-        var lastUpSpeed: Long = -1L
-        var lastDownloadBytes: Long = -1L
-        var lastUploadBytes: Long = -1L
-        var lastCloseClickId: String? = null
-        var lastCloseClickElapsedMs: Long = 0L
+        var lastDownSpeed = -1L; var lastUpSpeed = -1L
+        var lastDownloadBytes = -1L; var lastUploadBytes = -1L
+        var lastCloseClickId: String? = null; var lastCloseClickElapsedMs = 0L
 
         init {
-            activityBar.background = activityBarDrawable
-            protocolBadgeView.background = protocolBadgeDrawable
-            speedDownView.background = downSpeedPillDrawable
-            speedUpView.background = upSpeedPillDrawable
+            activityBar.background = activityBarBg; protocolBadgeView.background = protocolBadgeBg
+            speedDownView.background = downPillBg; speedUpView.background = upPillBg
         }
 
         fun cancelAnimators() {
-            barColorAnimator?.cancel()
-            barColorAnimator = null
-            currentBarColor = targetBarColor
-            activityBarDrawable.setColor(targetBarColor)
+            barColorAnimator?.cancel(); barColorAnimator = null
+            currentBarColor = targetBarColor; activityBarBg.setColor(targetBarColor)
         }
     }
 
     fun applyDiff(newItems: List<ConnectionRow>, diffResult: DiffUtil.DiffResult) {
         val oldItems = items
-        for (row in newItems) {
-            if (!stableIds.containsKey(row.item.id)) {
-                stableIds[row.item.id] = nextStableId++
-            }
-        }
-
+        for (row in newItems) stableIds.getOrPut(row.item.id) { nextStableId++ }
         items = newItems
         diffResult.dispatchUpdatesTo(this)
-
         if (stableIds.size > 512) {
             val live = HashSet<String>(oldItems.size + newItems.size)
-            for (row in oldItems) live.add(row.item.id)
-            for (row in newItems) live.add(row.item.id)
-            val iter = stableIds.keys.iterator()
-            while (iter.hasNext()) {
-                if (!live.contains(iter.next())) {
-                    iter.remove()
-                }
-            }
+            for (r in oldItems) live.add(r.item.id); for (r in newItems) live.add(r.item.id)
+            stableIds.keys.retainAll(live)
         }
     }
 
     fun clear() {
-        val oldSize = items.size
-        items = emptyList()
-        stableIds.clear()
-        if (oldSize > 0 && hasObservers()) {
-            notifyItemRangeRemoved(0, oldSize)
-        }
+        val oldSize = items.size; items = emptyList(); stableIds.clear()
+        if (oldSize > 0 && hasObservers()) notifyItemRangeRemoved(0, oldSize)
     }
 
-    override fun getItemId(position: Int): Long {
-        val id = items[position].item.id
-        var mapped = stableIds[id]
-        if (mapped == null) {
-            mapped = nextStableId++
-            stableIds[id] = mapped
-        }
-        return mapped
-    }
+    override fun getItemId(position: Int): Long = stableIds.getOrPut(items[position].item.id) { nextStableId++ }
+    override fun getItemCount(): Int = items.size
 
-    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
-        val view = context.layoutInflater.inflate(R.layout.adapter_connection, parent, false)
-        val holder = Holder(view, density, idleBarColor)
-
-        val cornerRadiusPx = density * 14f
-        val content = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = cornerRadiusPx
-            setColor(cardBgColor)
-            setStroke((density * 1f).toInt().coerceAtLeast(1), cardStrokeColor)
-        }
-        val mask = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = cornerRadiusPx
-            setColor(Color.WHITE)
-        }
-        holder.cardRoot.background = RippleDrawable(cardRippleColor, content, mask)
-
-        ImageViewCompat.setImageTintList(holder.usageIconView, ColorStateList.valueOf(mutedBadgeTextColor))
-        ImageViewCompat.setImageTintList(holder.closeView, ColorStateList.valueOf(closeIconColor))
-
-        holder.cardRoot.setOnClickListener {
-            holder.current?.let(onClick)
-        }
-        holder.closeView.setOnClickListener {
-            val item = holder.current?.item ?: return@setOnClickListener
-            val now = SystemClock.elapsedRealtime()
-            if (holder.lastCloseClickId == item.id &&
-                now - holder.lastCloseClickElapsedMs < CLOSE_CLICK_DEBOUNCE_MS
-            ) {
-                return@setOnClickListener
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder =
+        Holder(context.layoutInflater.inflate(R.layout.adapter_connection, parent, false), palette).apply {
+            cardRoot.background = palette.cardRipple(14f)
+            chainView.setTextColor(palette.chainAccent)
+            val dp13 = palette.dp(13f)
+            AppCompatResources.getDrawable(context, R.drawable.ic_connection_usage)?.mutate()?.let { raw ->
+                val d = DrawableCompat.wrap(raw)
+                DrawableCompat.setTint(d, palette.mutedText); d.setBounds(0, 0, dp13, dp13)
+                trafficView.setCompoundDrawablesRelative(d, null, null, null)
             }
-            holder.lastCloseClickId = item.id
-            holder.lastCloseClickElapsedMs = now
-            onClose(item)
+            ImageViewCompat.setImageTintList(closeView, ColorStateList.valueOf(palette.closeIcon))
+            cardRoot.setOnClickListener { current?.let(onClick) }
+            closeView.setOnClickListener {
+                val item = current?.item ?: return@setOnClickListener
+                val now = SystemClock.elapsedRealtime()
+                if (lastCloseClickId == item.id && now - lastCloseClickElapsedMs < 500L) return@setOnClickListener
+                lastCloseClickId = item.id; lastCloseClickElapsedMs = now
+                onClose(item)
+            }
         }
-        return holder
-    }
 
     override fun onBindViewHolder(holder: Holder, position: Int, payloads: MutableList<Any>) {
-        if (payloads.isNotEmpty() && payloads.all { it == PAYLOAD_TRAFFIC_ONLY }) {
-            val row = items[position]
-            if (holder.boundId == row.item.id) {
-                holder.current = row
-                bindTrafficAndActivity(holder, row, animateTransitions = true)
-                return
-            }
+        val row = items[position]
+        if (payloads.isNotEmpty() && payloads.all { it == PAYLOAD_TRAFFIC_ONLY } && holder.boundId == row.item.id) {
+            holder.current = row; bindTrafficAndActivity(holder, row, true); return
         }
         onBindViewHolder(holder, position)
     }
 
     override fun onBindViewHolder(holder: Holder, position: Int) {
-        val row = items[position]
-        val item = row.item
+        val row = items[position]; val item = row.item
         val sameItem = holder.boundId == item.id
-        if (!sameItem) {
-            holder.cancelAnimators()
-            holder.boundId = item.id
-        }
-        holder.current = row
-
-        holder.targetView.text = item.displayTarget
+        if (!sameItem) { holder.cancelAnimators(); holder.boundId = item.id }
+        holder.current = row; holder.targetView.text = item.displayTarget
 
         val net = item.network.uppercase(Locale.US)
+        holder.protocolBadgeView.visibility = if (net.isNotEmpty()) View.VISIBLE else View.GONE
         if (net.isNotEmpty()) {
-            holder.protocolBadgeView.visibility = View.VISIBLE
-            holder.protocolBadgeView.text = net
-            val badgeAccent = when (net) {
-                "TCP" -> activeDownloadColor
-                "UDP" -> activeUploadColor
-                else -> mutedBadgeTextColor
-            }
-            holder.protocolBadgeView.setTextColor(badgeAccent)
-            holder.protocolBadgeDrawable.setColor(
-                ColorUtils.setAlphaComponent(badgeAccent, if (isDarkSurface) 42 else 26)
-            )
-        } else {
-            holder.protocolBadgeView.visibility = View.GONE
+            val accent = palette.protocolAccent(net)
+            holder.protocolBadgeView.text = net; holder.protocolBadgeView.setTextColor(accent)
+            holder.protocolBadgeBg.setColor(palette.alpha(accent, 42, 26))
         }
 
-        val metaBuilder = StringBuilder(48)
-        if (item.type.isNotEmpty()) {
-            metaBuilder.append(item.type)
+        holder.metaView.text = buildString(48) {
+            fun add(s: String) { if (s.isNotEmpty()) { if (isNotEmpty()) append(" · "); append(s) } }
+            add(item.type); add(item.displayRule); add(item.process)
         }
-        val ruleText = item.displayRule
-        if (ruleText.isNotEmpty()) {
-            if (metaBuilder.isNotEmpty()) metaBuilder.append(" · ")
-            metaBuilder.append(ruleText)
-        }
-        if (item.process.isNotEmpty()) {
-            if (metaBuilder.isNotEmpty()) metaBuilder.append(" · ")
-            metaBuilder.append(item.process)
-        }
-        holder.metaView.text = metaBuilder.toString()
 
         val chain = item.displayChain
-        if (chain.isNotEmpty()) {
-            holder.chainView.visibility = View.VISIBLE
-            holder.chainView.text = chain
-        } else {
-            holder.chainView.visibility = View.GONE
-        }
-
-        bindTrafficAndActivity(holder, row, animateTransitions = sameItem)
+        holder.chainView.visibility = if (chain.isNotEmpty()) View.VISIBLE else View.GONE
+        if (chain.isNotEmpty()) holder.chainView.text = chain
+        bindTrafficAndActivity(holder, row, sameItem)
     }
 
-    private fun bindTrafficAndActivity(
-        holder: Holder,
-        row: ConnectionRow,
-        animateTransitions: Boolean,
-    ) {
+    private fun bindTrafficAndActivity(h: Holder, row: ConnectionRow, animate: Boolean) {
         val item = row.item
-        if (holder.lastDownloadBytes != item.download || holder.lastUploadBytes != item.upload) {
-            holder.lastDownloadBytes = item.download
-            holder.lastUploadBytes = item.upload
-            holder.trafficView.text =
-                "$cumulativeLabel ↓\u00A0${formatByteSize(item.download)} ↑\u00A0${formatByteSize(item.upload)}"
+        if (h.lastDownloadBytes != item.download || h.lastUploadBytes != item.upload) {
+            h.lastDownloadBytes = item.download; h.lastUploadBytes = item.upload
+            h.trafficView.text = "$cumulativeLabel ↓\u00A0${formatByteSize(item.download)} ↑\u00A0${formatByteSize(item.upload)}"
         }
-
-        val hasDown = row.downSpeed > 0L
-        val hasUp = row.upSpeed > 0L
-        val hasLiveSpeed = hasDown || hasUp
-        val accentColor = if (row.upSpeed > row.downSpeed) activeUploadColor else activeDownloadColor
-        val desiredBarColor = if (hasLiveSpeed) accentColor else idleBarColor
-
-        transitionBarColor(holder, desiredBarColor, animateTransitions)
-
-        val downState = if (hasDown) 1 else 0
-        if (holder.lastDownActive != downState) {
-            holder.lastDownActive = downState
-            holder.downSpeedPillDrawable.setColor(if (hasDown) activeDownPillBg else idlePillBg)
-            holder.speedDownView.setTextColor(if (hasDown) activeDownloadColor else mutedBadgeTextColor)
-        }
-        if (holder.lastDownSpeed != row.downSpeed) {
-            holder.lastDownSpeed = row.downSpeed
-            holder.speedDownView.text = if (hasDown) {
-                "↓ ${formatByteSpeed(row.downSpeed)}"
-            } else {
-                IDLE_DOWN_SPEED_TEXT
-            }
-        }
-
-        val upState = if (hasUp) 1 else 0
-        if (holder.lastUpActive != upState) {
-            holder.lastUpActive = upState
-            holder.upSpeedPillDrawable.setColor(if (hasUp) activeUpPillBg else idlePillBg)
-            holder.speedUpView.setTextColor(if (hasUp) activeUploadColor else mutedBadgeTextColor)
-        }
-        if (holder.lastUpSpeed != row.upSpeed) {
-            holder.lastUpSpeed = row.upSpeed
-            holder.speedUpView.text = if (hasUp) {
-                "↑ ${formatByteSpeed(row.upSpeed)}"
-            } else {
-                IDLE_UP_SPEED_TEXT
-            }
-        }
+        val down = row.downSpeed.coerceAtLeast(0L); val up = row.upSpeed.coerceAtLeast(0L)
+        val barColor = if (down <= 0L && up <= 0L) palette.idleBar else if (up > down) palette.upload else palette.download
+        transitionBarColor(h, barColor, animate)
+        h.lastDownSpeed = bindSpeedPill(h.speedDownView, h.downPillBg, down, h.lastDownSpeed, activeDownPillBg, palette.download, "↓", IDLE_DOWN_SPEED_TEXT)
+        h.lastUpSpeed = bindSpeedPill(h.speedUpView, h.upPillBg, up, h.lastUpSpeed, activeUpPillBg, palette.upload, "↑", IDLE_UP_SPEED_TEXT)
     }
 
-    private fun transitionBarColor(holder: Holder, targetColor: Int, animate: Boolean) {
-        if (!animate) {
-            holder.barColorAnimator?.cancel()
-            holder.barColorAnimator = null
-            holder.currentBarColor = targetColor
-            holder.targetBarColor = targetColor
-            holder.activityBarDrawable.setColor(targetColor)
-            return
+    private fun bindSpeedPill(v: TextView, bg: GradientDrawable, speed: Long, last: Long, activeBg: Int, activeColor: Int, prefix: String, idleText: String): Long {
+        if (speed == last) return last
+        val active = speed > 0L
+        if (last < 0L || active != (last > 0L)) {
+            bg.setColor(if (active) activeBg else idlePillBg)
+            v.setTextColor(if (active) activeColor else palette.mutedText)
         }
-        if (holder.targetBarColor == targetColor) return
+        v.text = if (active) "$prefix ${formatByteSpeed(speed)}" else idleText
+        return speed
+    }
 
-        holder.barColorAnimator?.cancel()
-        holder.targetBarColor = targetColor
-        val startColor = holder.currentBarColor
-        holder.barColorAnimator = ValueAnimator.ofObject(argbEvaluator, startColor, targetColor).apply {
-            duration = 260L
-            interpolator = DecelerateInterpolator()
-            addUpdateListener { anim ->
-                val color = anim.animatedValue as Int
-                holder.currentBarColor = color
-                holder.activityBarDrawable.setColor(color)
-            }
+    private fun transitionBarColor(h: Holder, target: Int, animate: Boolean) {
+        if (!animate) {
+            h.barColorAnimator?.cancel(); h.barColorAnimator = null
+            h.currentBarColor = target; h.targetBarColor = target; h.activityBarBg.setColor(target); return
+        }
+        if (h.targetBarColor == target) return
+        h.barColorAnimator?.cancel(); h.targetBarColor = target
+        h.barColorAnimator = ValueAnimator.ofObject(argbEvaluator, h.currentBarColor, target).apply {
+            duration = 260L; interpolator = DecelerateInterpolator()
+            addUpdateListener { val c = it.animatedValue as Int; h.currentBarColor = c; h.activityBarBg.setColor(c) }
             start()
         }
     }
 
-    override fun onViewDetachedFromWindow(holder: Holder) {
-        holder.cancelAnimators()
-        super.onViewDetachedFromWindow(holder)
-    }
+    override fun onViewDetachedFromWindow(holder: Holder) { holder.cancelAnimators(); super.onViewDetachedFromWindow(holder) }
 
     override fun onViewRecycled(holder: Holder) {
-        holder.cancelAnimators()
-        holder.current = null
-        holder.boundId = null
-        holder.lastDownActive = -1
-        holder.lastUpActive = -1
-        holder.lastDownSpeed = -1L
-        holder.lastUpSpeed = -1L
-        holder.lastDownloadBytes = -1L
-        holder.lastUploadBytes = -1L
-        holder.lastCloseClickId = null
-        holder.lastCloseClickElapsedMs = 0L
+        holder.cancelAnimators(); holder.current = null; holder.boundId = null
+        holder.lastDownSpeed = -1L; holder.lastUpSpeed = -1L; holder.lastDownloadBytes = -1L; holder.lastUploadBytes = -1L
+        holder.lastCloseClickId = null; holder.lastCloseClickElapsedMs = 0L
         super.onViewRecycled(holder)
     }
 
-    override fun getItemCount(): Int = items.size
-
-    private class RowDiffCallback(
-        private val oldList: List<ConnectionRow>,
-        private val newList: List<ConnectionRow>,
-    ) : DiffUtil.Callback() {
+    private class RowDiffCallback(private val oldList: List<ConnectionRow>, private val newList: List<ConnectionRow>) : DiffUtil.Callback() {
         override fun getOldListSize(): Int = oldList.size
         override fun getNewListSize(): Int = newList.size
-
-        override fun areItemsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
-            return oldList[oldItemPosition].item.id == newList[newItemPosition].item.id
-        }
-
-        override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
-            val oldRow = oldList[oldItemPosition]
-            val newRow = newList[newItemPosition]
-            return oldRow.item == newRow.item &&
-                oldRow.upSpeed == newRow.upSpeed &&
-                oldRow.downSpeed == newRow.downSpeed
-        }
-
-        override fun getChangePayload(oldItemPosition: Int, newItemPosition: Int): Any? {
-            val oldItem = oldList[oldItemPosition].item
-            val newItem = newList[newItemPosition].item
-            val sameStructure = oldItem.displayTarget == newItem.displayTarget &&
-                oldItem.network == newItem.network &&
-                oldItem.type == newItem.type &&
-                oldItem.displayRule == newItem.displayRule &&
-                oldItem.process == newItem.process &&
-                oldItem.displayChain == newItem.displayChain
-            return if (sameStructure) PAYLOAD_TRAFFIC_ONLY else null
+        override fun areItemsTheSame(o: Int, n: Int): Boolean = oldList[o].item.id == newList[n].item.id
+        override fun areContentsTheSame(o: Int, n: Int): Boolean =
+            oldList[o].item == newList[n].item && oldList[o].upSpeed == newList[n].upSpeed && oldList[o].downSpeed == newList[n].downSpeed
+        override fun getChangePayload(o: Int, n: Int): Any? {
+            val a = oldList[o].item; val b = newList[n].item
+            return if (a.displayTarget == b.displayTarget && a.network == b.network && a.type == b.type &&
+                a.displayRule == b.displayRule && a.process == b.process && a.displayChain == b.displayChain
+            ) PAYLOAD_TRAFFIC_ONLY else null
         }
     }
 
@@ -419,13 +214,7 @@ class ConnectionAdapter(
         const val PAYLOAD_TRAFFIC_ONLY = "TRAFFIC_ONLY"
         private const val IDLE_DOWN_SPEED_TEXT = "↓ 0 B/s"
         private const val IDLE_UP_SPEED_TEXT = "↑ 0 B/s"
-        private const val CLOSE_CLICK_DEBOUNCE_MS = 500L
-
-        fun calculateDiff(
-            oldItems: List<ConnectionRow>,
-            newItems: List<ConnectionRow>,
-        ): DiffUtil.DiffResult {
-            return DiffUtil.calculateDiff(RowDiffCallback(oldItems, newItems), false)
-        }
+        fun calculateDiff(oldItems: List<ConnectionRow>, newItems: List<ConnectionRow>): DiffUtil.DiffResult =
+            DiffUtil.calculateDiff(RowDiffCallback(oldItems, newItems), false)
     }
 }

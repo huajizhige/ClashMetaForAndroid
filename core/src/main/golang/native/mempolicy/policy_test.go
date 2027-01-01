@@ -89,8 +89,8 @@ func TestSteadyPolicyNoGCThrashingAbove64MiB(t *testing.T) {
 	// Simulate heavy sustained heap packet-buffer churn (3200 x 64 KiB = 200 MiB).
 	// Storing into package-level heapChurnSink ensures real heap allocation rather
 	// than compiler stack-promotion. Under the old GOGC=25 + GOMEMLIMIT=64 MiB bug,
-	// this triggers dozens/hundreds of thrashing GC cycles; with GOGC=75 and
-	// unbounded GOMEMLIMIT, headroom is ~52.5 MiB so ~4 cycles suffice.
+	// this triggers dozens/hundreds of thrashing GC cycles; with GOGC=50 and
+	// unbounded GOMEMLIMIT, headroom is ~35 MiB so ~5-6 cycles suffice.
 	for i := 0; i < 3200; i++ {
 		pkt := make([]byte, chunkSize)
 		pkt[0] = byte(i)

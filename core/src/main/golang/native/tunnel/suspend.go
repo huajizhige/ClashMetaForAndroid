@@ -31,10 +31,11 @@ func monotonicNow() int64 {
 	return int64(elapsed) + 1
 }
 
-// ReclaimMemory asynchronously runs a GC cycle and returns freed heap spans
-// to the OS via MADV_DONTNEED. Concurrent requests are always coalesced via
-// reclaimInFlight; when minInterval > 0, overly frequent requests within
-// minInterval are skipped using Go's monotonic clock.
+// ReclaimMemory asynchronously runs two GC cycles (evicting sync.Pool victim
+// caches) and returns freed heap spans to the OS via MADV_DONTNEED. Concurrent
+// requests are always coalesced via reclaimInFlight; when minInterval > 0,
+// overly frequent requests within minInterval are skipped using Go's monotonic
+// clock.
 func ReclaimMemory(reason string, minInterval time.Duration) {
 	if minInterval > 0 {
 		nowMono := monotonicNow()

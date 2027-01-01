@@ -171,9 +171,10 @@ func Load(path string) error {
 	app.ApplySubtitlePattern(subtitlePattern)
 
 	// Hand off our load-policy ref to the 2s post-load timer so loadGCPercent=25
-	// stays active through the initial 2s startup burst (listeners bind +
-	// async URLTest/provider healthchecks), then restores steady GOGC=75 and reclaims
-	// memory at t=2s, with a second reclaim at t=10s once async bursts settle.
+	// and loadMemoryLimit=128MiB stay active through the initial 2s startup burst
+	// (listeners bind + async URLTest/provider healthchecks), then restore steady
+	// GOGC=50 + unbounded GOMEMLIMIT and reclaim memory at t=2s, with a second
+	// reclaim at t=10s once async bursts settle.
 	postLoadPolicyHeld = true
 	policyOwned = false
 

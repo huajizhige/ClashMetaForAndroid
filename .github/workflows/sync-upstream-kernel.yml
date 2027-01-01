@@ -84,14 +84,22 @@ jobs:
           echo "Upstream submodule: $NEW_SUB"
 
           if [ -n "$NEW_SUB" ] && [ "$CUR_SUB" != "$NEW_SUB" ]; then
-            git checkout "$SRC" -- \
-              core/src/foss/golang/clash \
-              core/src/foss/golang/go.mod \
-              core/src/foss/golang/go.sum \
-              core/src/main/golang/go.mod \
-              core/src/main/golang/go.sum
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-            echo "new_sub=$NEW_SUB" >> "$GITHUB_OUTPUT"
+            # Fast-forward only: never downgrade personal mainline when it is already ahead of upstream.
+            git submodule update --init core/src/foss/golang/clash
+            git -C core/src/foss/golang/clash fetch --quiet origin "$CUR_SUB" "$NEW_SUB" 2>/dev/null || git -C core/src/foss/golang/clash fetch --quiet origin 2>/dev/null || true
+            if git -C core/src/foss/golang/clash merge-base --is-ancestor "$NEW_SUB" "$CUR_SUB" 2>/dev/null; then
+              echo "Current submodule ($CUR_SUB) is already ahead of or equal to upstream ($NEW_SUB); skipping downgrade."
+              echo "changed=false" >> "$GITHUB_OUTPUT"
+            else
+              git checkout "$SRC" -- \
+                core/src/foss/golang/clash \
+                core/src/foss/golang/go.mod \
+                core/src/foss/golang/go.sum \
+                core/src/main/golang/go.mod \
+                core/src/main/golang/go.sum
+              echo "changed=true" >> "$GITHUB_OUTPUT"
+              echo "new_sub=$NEW_SUB" >> "$GITHUB_OUTPUT"
+            fi
           else
             echo "changed=false" >> "$GITHUB_OUTPUT"
           fi

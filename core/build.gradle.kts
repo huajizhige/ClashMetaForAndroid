@@ -89,11 +89,15 @@ afterEvaluate {
                 val proc = pb.start()
                 val out = proc.inputStream.bufferedReader().readText().trim()
                 if (proc.waitFor() == 0) out else ""
+            }.onFailure { err ->
+                logger.warn("Failed to query DefaultGODEBUG via go list: ${err.message}")
             }.getOrDefault("")
 
+            val madvRegex = Regex("""(^|,)madvdontneed=[^,]*""")
             val mergedGodebug = when {
                 defaultGodebug.isEmpty() -> "madvdontneed=1"
-                defaultGodebug.contains("madvdontneed=") -> defaultGodebug
+                madvRegex.containsMatchIn(defaultGodebug) ->
+                    defaultGodebug.replace(madvRegex, "$1madvdontneed=1")
                 else -> "$defaultGodebug,madvdontneed=1"
             }
             val extraFlag = "-X=runtime.godebugDefault=$mergedGodebug"
