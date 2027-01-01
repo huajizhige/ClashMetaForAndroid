@@ -1,11 +1,64 @@
 package com.github.kr328.clash.core
 
+import com.github.kr328.clash.core.bridge.ClashException
+import com.github.kr328.clash.core.bridge.LocalApiResponse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 class LocalApiParsingTest {
+    @Test
+    fun localApiResponsePreservesStatusDataAndError() {
+        val ok = LocalApiResponse(200, """{"ok":true}""", null)
+        assertTrue(ok.isSuccessful)
+        assertEquals("""{"ok":true}""", Clash.requireLocalApiSuccess("GET", "/rules", ok))
+
+        val noContent = LocalApiResponse(204, "", null)
+        assertTrue(noContent.isSuccessful)
+        assertEquals("", Clash.requireLocalApiSuccess("PATCH", "/rules/disable", noContent))
+
+        val badReq = LocalApiResponse(400, """{"message":"Body invalid"}""", null)
+        assertFalse(badReq.isSuccessful)
+        try {
+            Clash.requireLocalApiSuccess("PATCH", "/rules/disable", badReq)
+            fail("expected ClashException on HTTP 400")
+        } catch (e: ClashException) {
+            assertTrue(e.message!!.contains("HTTP 400"))
+            assertTrue(e.message!!.contains("Body invalid"))
+        }
+
+        val transportErr = LocalApiResponse(0, "", "context deadline exceeded")
+        assertFalse(transportErr.isSuccessful)
+        try {
+            Clash.requireLocalApiSuccess("GET", "/connections", transportErr)
+            fail("expected ClashException on transport error")
+        } catch (e: ClashException) {
+            assertTrue(e.message!!.contains("context deadline exceeded"))
+        }
+
+        // Single connection close treats 204 and 404 (already closed) as accepted,
+        // while close-all rejects 404 and both reject 500 or transport error.
+        assertTrue(Clash.isCloseConnectionResponseAccepted("conn-1", LocalApiResponse(204, "", null)))
+        assertTrue(Clash.isCloseConnectionResponseAccepted("conn-1", LocalApiResponse(404, """{"message":"not found"}""", null)))
+        assertFalse(Clash.isCloseConnectionResponseAccepted("", LocalApiResponse(404, "", null)))
+        assertFalse(Clash.isCloseConnectionResponseAccepted("conn-1", LocalApiResponse(500, "", null)))
+        assertFalse(Clash.isCloseConnectionResponseAccepted("conn-1", LocalApiResponse(204, "", "timeout")))
+
+        // Malformed JSON payloads throw ClashException rather than raw serialization errors.
+        try {
+            Clash.decodeConnectionsSnapshot("{broken")
+            fail("expected ClashException on invalid connections JSON")
+        } catch (_: ClashException) {
+        }
+        try {
+            Clash.decodeRules("{broken")
+            fail("expected ClashException on invalid rules JSON")
+        } catch (_: ClashException) {
+        }
+    }
+
     @Test
     fun parseRfc3339HandlesTimezonesFractionsAndLeapYears() {
         assertEquals(0L, Clash.parseRfc3339ToEpochMillis("1970-01-01T00:00:00Z"))

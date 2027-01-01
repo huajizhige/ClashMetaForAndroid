@@ -1,8 +1,10 @@
 package com.github.kr328.clash
 
+import com.github.kr328.clash.common.log.Log
 import com.github.kr328.clash.design.RulesDesign
 import com.github.kr328.clash.design.R
 import com.github.kr328.clash.design.ui.ToastDuration
+import com.github.kr328.clash.design.util.showExceptionToast
 import com.github.kr328.clash.util.withClash
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.isActive
@@ -19,7 +21,8 @@ class RulesActivity : BaseActivity<RulesDesign>() {
                 withClash { queryRules() }.rules
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                Log.w("Query rules failed", e)
                 return
             }
             design.patchRules(list)
@@ -51,7 +54,9 @@ class RulesActivity : BaseActivity<RulesDesign>() {
                                 withClash { setRuleDisabled(req.index, req.disabled) }
                             } catch (e: CancellationException) {
                                 throw e
-                            } catch (_: Exception) {
+                            } catch (e: Exception) {
+                                Log.w("Update rule ${req.index} failed", e)
+                                design.showExceptionToast(e)
                                 false
                             }
                             if (ok) {

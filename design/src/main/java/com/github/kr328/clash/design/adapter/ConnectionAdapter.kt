@@ -139,18 +139,6 @@ class ConnectionAdapter(
         }
     }
 
-    fun pruneStableIds() {
-        if (stableIds.size <= items.size) return
-        val live = HashSet<String>(items.size)
-        for (row in items) live.add(row.item.id)
-        val iter = stableIds.keys.iterator()
-        while (iter.hasNext()) {
-            if (!live.contains(iter.next())) {
-                iter.remove()
-            }
-        }
-    }
-
     fun clear() {
         val oldSize = items.size
         items = emptyList()

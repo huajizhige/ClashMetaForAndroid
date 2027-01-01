@@ -89,7 +89,29 @@ func TestLocalClientEndpointsAndNoGoroutineLeak(t *testing.T) {
 	}
 	checkDisabled(false)
 
-	// 4. Concurrent burst: verify zero goroutine leak and bounded heap growth
+	// 4. Non-2xx HTTP responses and transport errors stay distinct (code, data, err)
+	code, data, err = client.Call(ctx, "PATCH", "/rules/disable", []byte("not-json"))
+	if err != nil {
+		t.Fatalf("PATCH invalid JSON should return HTTP 400 with nil err, got err=%v", err)
+	}
+	if code != 400 || len(data) == 0 {
+		t.Fatalf("PATCH invalid JSON expected HTTP 400 with body, got code=%d body=%q", code, string(data))
+	}
+
+	code, _, err = client.Call(ctx, "GET", "/nonexistent-endpoint-test", nil)
+	if err != nil {
+		t.Fatalf("GET unknown path should return HTTP 404 with nil err, got err=%v", err)
+	}
+	if code != 404 {
+		t.Fatalf("GET unknown path expected HTTP 404, got code=%d", code)
+	}
+
+	code, _, err = client.Call(ctx, "GET", "invalid-relative-path", nil)
+	if err == nil {
+		t.Fatalf("GET invalid path expected non-nil err, got code=%d err=nil", code)
+	}
+
+	// 5. Concurrent burst: verify zero goroutine leak and bounded heap growth
 	runtime.GC()
 	baseGoroutines := runtime.NumGoroutine()
 	var beforeMem, afterMem runtime.MemStats

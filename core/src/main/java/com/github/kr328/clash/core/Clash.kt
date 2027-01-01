@@ -1,6 +1,7 @@
 package com.github.kr328.clash.core
 
 import android.net.Uri
+import com.github.kr328.clash.common.log.Log
 import com.github.kr328.clash.core.bridge.*
 import com.github.kr328.clash.core.model.*
 import com.github.kr328.clash.core.util.parseInetSocketAddress
@@ -345,15 +346,47 @@ object Clash {
         val rules: List<RawRuleItem?>? = null,
     )
 
-    fun callLocalApi(method: String, path: String, body: String? = null): String? {
+    fun callLocalApi(method: String, path: String, body: String? = null): LocalApiResponse {
         return Bridge.nativeCallLocalApi(method, path, body)
     }
 
+    internal fun requireLocalApiSuccess(
+        method: String,
+        path: String,
+        response: LocalApiResponse,
+    ): String {
+        if (response.error != null) {
+            throw ClashException("Local API $method $path failed: ${response.error}")
+        }
+        if (response.code !in 200..299) {
+            val detail = response.data.trim().take(256)
+            val msg = if (detail.isNotEmpty()) {
+                "Local API $method $path returned HTTP ${response.code}: $detail"
+            } else {
+                "Local API $method $path returned HTTP ${response.code}"
+            }
+            throw ClashException(msg)
+        }
+        return response.data
+    }
+
+    internal fun isCloseConnectionResponseAccepted(
+        id: String,
+        response: LocalApiResponse,
+    ): Boolean {
+        if (response.error != null) return false
+        return response.code in 200..299 || (id.isNotEmpty() && response.code == 404)
+    }
+
     internal fun decodeConnectionsSnapshot(payload: String, fallbackMemory: Long = 0L): ConnectionSnapshot {
-        val raw = ConfigurationOverrideJson.decodeFromString(
-            RawConnectionSnapshot.serializer(),
-            payload
-        )
+        val raw = try {
+            ConfigurationOverrideJson.decodeFromString(
+                RawConnectionSnapshot.serializer(),
+                payload
+            )
+        } catch (e: Exception) {
+            throw ClashException("Failed to decode /connections response: ${e.message}")
+        }
         val items = raw.connections.orEmpty().mapNotNull { info ->
             if (info == null) return@mapNotNull null
             val meta = info.metadata
@@ -385,27 +418,44 @@ object Clash {
     }
 
     fun queryConnections(): ConnectionSnapshot {
-        val memInuse = callLocalApi("GET", "/memory")
-            ?.let {
-                runCatching {
-                    ConfigurationOverrideJson.decodeFromString(RawMemoryResponse.serializer(), it).inuse
-                }.getOrDefault(0L)
+        val memResp = callLocalApi("GET", "/memory")
+        val memInuse = if (memResp.isSuccessful && memResp.data.isNotBlank()) {
+            runCatching {
+                ConfigurationOverrideJson.decodeFromString(RawMemoryResponse.serializer(), memResp.data).inuse
+            }.onFailure {
+                Log.w("Failed to decode /memory response: ${it.message}")
+            }.getOrDefault(0L)
+        } else {
+            if (!memResp.isSuccessful) {
+                Log.w("Local API GET /memory failed: code=${memResp.code} err=${memResp.error}")
             }
-            ?: 0L
-        val payload = callLocalApi("GET", "/connections") ?: return ConnectionSnapshot(memory = memInuse)
+            0L
+        }
+
+        val connResp = callLocalApi("GET", "/connections")
+        val payload = requireLocalApiSuccess("GET", "/connections", connResp)
         return decodeConnectionsSnapshot(payload, memInuse)
     }
 
-    fun closeConnection(id: String = "") {
+    fun closeConnection(id: String = ""): Boolean {
         val path = if (id.isEmpty()) "/connections" else "/connections/${Uri.encode(id)}"
-        callLocalApi("DELETE", path)
+        val resp = callLocalApi("DELETE", path)
+        if (isCloseConnectionResponseAccepted(id, resp)) {
+            return true
+        }
+        Log.w("Local API DELETE $path failed: code=${resp.code} err=${resp.error} body=${resp.data.trim().take(256)}")
+        return false
     }
 
     internal fun decodeRules(payload: String): List<RuleInfo> {
-        val raw = ConfigurationOverrideJson.decodeFromString(
-            RawRulesResponse.serializer(),
-            payload
-        )
+        val raw = try {
+            ConfigurationOverrideJson.decodeFromString(
+                RawRulesResponse.serializer(),
+                payload
+            )
+        } catch (e: Exception) {
+            throw ClashException("Failed to decode /rules response: ${e.message}")
+        }
         return raw.rules.orEmpty().mapIndexedNotNull { fallbackIndex, item ->
             if (item == null) return@mapIndexedNotNull null
             val extra = item.extra
@@ -423,13 +473,19 @@ object Clash {
     }
 
     fun queryRules(): List<RuleInfo> {
-        val payload = callLocalApi("GET", "/rules") ?: return emptyList()
+        val resp = callLocalApi("GET", "/rules")
+        val payload = requireLocalApiSuccess("GET", "/rules", resp)
         return decodeRules(payload)
     }
 
     fun setRuleDisabled(index: Int, disabled: Boolean): Boolean {
         if (index < 0) return false
-        return callLocalApi("PATCH", "/rules/disable", "{\"$index\":$disabled}") != null
+        val resp = callLocalApi("PATCH", "/rules/disable", "{\"$index\":$disabled}")
+        if (resp.isSuccessful) {
+            return true
+        }
+        Log.w("Local API PATCH /rules/disable failed: code=${resp.code} err=${resp.error} body=${resp.data.trim().take(256)}")
+        return false
     }
 
     fun subscribeLogcat(): ReceiveChannel<LogMessage> {

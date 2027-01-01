@@ -216,8 +216,6 @@ class ConnectionsDesign(context: Context) : Design<ConnectionsDesign.Request>(co
             return !act.isFinishing && !act.isDestroyed
         }
 
-    @Suppress("DEPRECATION")
-
     suspend fun patchSnapshot(snapshot: ConnectionSnapshot) {
         val inputs = withContext(Dispatchers.Main.immediate) {
             val sGen = ++snapshotGeneration
@@ -363,6 +361,13 @@ class ConnectionsDesign(context: Context) : Design<ConnectionsDesign.Request>(co
         if (!active) {
             binding.sparklineView.cancelAnimations()
             activeDetailSheet?.cancelAnimators()
+        }
+    }
+
+    fun reEnableDetailClose(connectionId: String) {
+        val detail = activeDetailSheet ?: return
+        if (detail.connectionId == connectionId && !detail.closed) {
+            detail.binding.detailCloseButton.isEnabled = true
         }
     }
 

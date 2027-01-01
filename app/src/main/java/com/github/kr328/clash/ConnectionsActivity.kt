@@ -1,9 +1,11 @@
 package com.github.kr328.clash
 
+import com.github.kr328.clash.common.log.Log
 import com.github.kr328.clash.common.util.ticker
 import com.github.kr328.clash.design.ConnectionsDesign
 import com.github.kr328.clash.design.R
 import com.github.kr328.clash.design.ui.ToastDuration
+import com.github.kr328.clash.design.util.showExceptionToast
 import com.github.kr328.clash.util.withClash
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.isActive
@@ -20,7 +22,8 @@ class ConnectionsActivity : BaseActivity<ConnectionsDesign>() {
                 withClash { queryConnections() }
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                Log.w("Query connections failed", e)
                 return
             }
             design.patchSnapshot(snapshot)
@@ -28,7 +31,7 @@ class ConnectionsActivity : BaseActivity<ConnectionsDesign>() {
 
         refreshNow()
 
-        val refreshTicker = ticker(500L)
+        val refreshTicker = ticker(1000L)
 
         while (isActive) {
             select<Unit> {
@@ -51,26 +54,32 @@ class ConnectionsActivity : BaseActivity<ConnectionsDesign>() {
                             if (clashRunning) {
                                 val ok = try {
                                     withClash { closeConnection(req.id) }
-                                    true
                                 } catch (e: CancellationException) {
                                     throw e
-                                } catch (_: Exception) {
+                                } catch (e: Exception) {
+                                    Log.w("Close connection ${req.id} failed", e)
+                                    design.showExceptionToast(e)
                                     false
                                 }
                                 if (ok) {
                                     design.showToast(R.string.connection_closed, ToastDuration.Short)
+                                } else {
+                                    design.reEnableDetailClose(req.id)
                                 }
                                 refreshNow()
+                            } else {
+                                design.reEnableDetailClose(req.id)
                             }
                         }
                         ConnectionsDesign.Request.CloseAll -> {
                             if (clashRunning) {
                                 val ok = try {
                                     withClash { closeConnection("") }
-                                    true
                                 } catch (e: CancellationException) {
                                     throw e
-                                } catch (_: Exception) {
+                                } catch (e: Exception) {
+                                    Log.w("Close all connections failed", e)
+                                    design.showExceptionToast(e)
                                     false
                                 }
                                 if (ok) {

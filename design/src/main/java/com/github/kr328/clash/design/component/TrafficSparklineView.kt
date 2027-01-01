@@ -566,7 +566,7 @@ class TrafficSparklineView @JvmOverloads constructor(
         private const val SUBDIVISIONS = 6
         private const val CURVE_POINTS = CAPACITY * SUBDIVISIONS + 1
         private const val LINE_FLOAT_COUNT = (CURVE_POINTS - 1) * 4
-        private const val POLL_INTERVAL_MS = 500L
+        private const val POLL_INTERVAL_MS = 1000L
         private const val MIN_SCALE = 1024f
 
         // Exact cubic Bezier weights for control points (x0,y0), (midX,y0), (midX,y1), (x1,y1).

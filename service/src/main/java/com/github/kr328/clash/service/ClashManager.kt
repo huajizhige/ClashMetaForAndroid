@@ -50,8 +50,8 @@ class ClashManager(private val context: Context) : IClashManager,
         return Clash.queryConnections()
     }
 
-    override fun closeConnection(id: String) {
-        Clash.closeConnection(id)
+    override fun closeConnection(id: String): Boolean {
+        return Clash.closeConnection(id)
     }
 
     override fun queryRules(): RuleList {

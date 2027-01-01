@@ -14,7 +14,7 @@ interface IClashManager {
     fun queryConfiguration(): UiConfiguration
     fun queryProviders(): ProviderList
     fun queryConnections(): ConnectionSnapshot
-    fun closeConnection(id: String)
+    fun closeConnection(id: String): Boolean
     fun queryRules(): RuleList
     fun setRuleDisabled(index: Int, disabled: Boolean): Boolean
 

@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/metacubex/mihomo/hub/route"
-	"github.com/metacubex/mihomo/log"
 )
 
 var (
@@ -25,7 +24,23 @@ func getLocalClient() *route.LocalClient {
 }
 
 //export callLocalApi
-func callLocalApi(method, path, body C.c_string) *C.char {
+func callLocalApi(method, path, body C.c_string, statusCode *C.int, respBody **C.char, errMsg **C.char) {
+	if statusCode != nil {
+		*statusCode = 0
+	}
+	if respBody != nil {
+		*respBody = nil
+	}
+	if errMsg != nil {
+		*errMsg = nil
+	}
+	if method == nil || path == nil {
+		if errMsg != nil {
+			*errMsg = C.CString("invalid local API arguments: method and path are required")
+		}
+		return
+	}
+
 	m := C.GoString(method)
 	p := C.GoString(path)
 	var bodyBytes []byte
@@ -37,14 +52,13 @@ func callLocalApi(method, path, body C.c_string) *C.char {
 	defer cancel()
 
 	code, data, err := getLocalClient().Call(ctx, m, p, bodyBytes)
-	if err != nil {
-		log.Warnln("Local API %s %s failed: %s", m, p, err.Error())
-		return nil
+	if statusCode != nil {
+		*statusCode = C.int(code)
 	}
-	if code < 200 || code >= 300 {
-		log.Warnln("Local API %s %s returned HTTP %d", m, p, code)
-		return nil
+	if respBody != nil && len(data) > 0 {
+		*respBody = C.CString(string(data))
 	}
-
-	return C.CString(string(data))
+	if errMsg != nil && err != nil {
+		*errMsg = C.CString(err.Error())
+	}
 }
