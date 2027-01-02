@@ -8,7 +8,6 @@ import com.github.kr328.clash.common.log.Log
 import com.github.kr328.clash.service.clash.clashRuntime
 import com.github.kr328.clash.service.clash.module.*
 import com.github.kr328.clash.service.keepalive.KeepAliveScheduler
-import com.github.kr328.clash.service.keepalive.KeepAliveTrimModule
 import com.github.kr328.clash.service.store.ServiceStore
 import com.github.kr328.clash.service.util.cancelAndJoinBlocking
 import com.github.kr328.clash.service.util.sendClashStarted
@@ -47,7 +46,6 @@ class ClashService : BaseService() {
         }
         install(TimeZoneModule(self))
         install(SuspendModule(self))
-        install(KeepAliveTrimModule(self))
 
         try {
             while (isActive) {

@@ -15,29 +15,18 @@ data class RuleInfo(
     val hitCount: Long = 0L,
     val missCount: Long = 0L,
 ) : Parcelable {
-    override fun writeToParcel(parcel: Parcel, flags: Int) {
-        parcel.writeInt(index)
-        parcel.writeString(type)
-        parcel.writeString(payload)
-        parcel.writeString(proxy)
-        parcel.writeInt(size)
-        parcel.writeByte(if (disabled) 1 else 0)
-        parcel.writeLong(hitCount)
-        parcel.writeLong(missCount)
+    override fun writeToParcel(parcel: Parcel, flags: Int) = with(parcel) {
+        writeInt(index); writeString(type); writeString(payload); writeString(proxy)
+        writeInt(size); writeByte(if (disabled) 1 else 0); writeLong(hitCount); writeLong(missCount)
     }
 
     override fun describeContents(): Int = 0
 
     companion object CREATOR : Parcelable.Creator<RuleInfo> {
-        override fun createFromParcel(parcel: Parcel): RuleInfo = RuleInfo(
-            index = parcel.readInt(),
-            type = parcel.readString().orEmpty(),
-            payload = parcel.readString().orEmpty(),
-            proxy = parcel.readString().orEmpty(),
-            size = parcel.readInt(),
-            disabled = parcel.readByte() != 0.toByte(),
-            hitCount = parcel.readLong(),
-            missCount = parcel.readLong(),
+        override fun createFromParcel(p: Parcel): RuleInfo = RuleInfo(
+            index = p.readInt(), type = p.readString().orEmpty(), payload = p.readString().orEmpty(),
+            proxy = p.readString().orEmpty(), size = p.readInt(), disabled = p.readByte() != 0.toByte(),
+            hitCount = p.readLong(), missCount = p.readLong(),
         )
 
         override fun newArray(size: Int): Array<RuleInfo?> = arrayOfNulls(size)
@@ -47,15 +36,13 @@ data class RuleInfo(
 data class RuleList(
     val rules: List<RuleInfo> = emptyList(),
 ) : Parcelable {
-    override fun writeToParcel(parcel: Parcel, flags: Int) {
-        rules.writeToParcelSlice(parcel, flags)
-    }
+    override fun writeToParcel(parcel: Parcel, flags: Int) = rules.writeToParcelSlice(parcel, flags)
 
     override fun describeContents(): Int = 0
 
     companion object CREATOR : Parcelable.Creator<RuleList> {
-        override fun createFromParcel(parcel: Parcel): RuleList =
-            RuleList(RuleInfo.createListFromParcelSlice(parcel, 0, 100))
+        override fun createFromParcel(p: Parcel): RuleList =
+            RuleList(RuleInfo.createListFromParcelSlice(p, 0, 100))
 
         override fun newArray(size: Int): Array<RuleList?> = arrayOfNulls(size)
     }

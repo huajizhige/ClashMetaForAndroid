@@ -1,12 +1,10 @@
 package com.github.kr328.clash.design
 
-import android.app.Activity
 import android.content.*
 import android.content.res.ColorStateList
 import android.os.SystemClock
 import android.view.View
 import android.view.animation.DecelerateInterpolator
-import android.view.inputmethod.InputMethodManager
 import android.widget.TextView
 import androidx.annotation.StringRes
 import androidx.appcompat.app.AlertDialog
@@ -112,20 +110,20 @@ class ConnectionsDesign(context: Context) : Design<ConnectionsDesign.Request>(co
         allRows = emptyList(); prevSnapshot = null; binding.recyclerView.adapter = null; adapter.clear()
     }
 
-    private val isContextAlive get() = (context as? Activity)?.let { !it.isFinishing && !it.isDestroyed } ?: true
-
     suspend fun patchSnapshot(snapshot: ConnectionSnapshot) {
         val state = withContext(Dispatchers.Main.immediate) {
             if (cleanedUp) return@withContext null
             filterJob?.cancel(); filterJob = null
-            Triple(longArrayOf(++snapshotGeneration, ++filterGeneration, SystemClock.elapsedRealtime()), prevSnapshot, query to adapter.items)
+            SnapshotInput(
+                ++snapshotGeneration, ++filterGeneration, SystemClock.elapsedRealtime(),
+                prevSnapshot, query, adapter.items, activeDetailSheet?.takeIf { !it.closed }?.connectionId,
+            )
         } ?: return
-        val sGen = state.first[0]; val fGen = state.first[1]; val nowMs = state.first[2]
-        val prev = state.second; val (q, oldDisplayed) = state.third
         val computed = withContext(Dispatchers.Default) {
+            val prev = state.prev
             val reset = prev != null && (snapshot.uploadTotal < prev.upTotal || snapshot.downloadTotal < prev.downTotal)
             val eff = if (reset) null else prev
-            val dt = eff?.let { (nowMs - it.timeMs).coerceAtLeast(100L) } ?: 0L
+            val dt = eff?.let { (state.nowMs - it.timeMs).coerceAtLeast(100L) } ?: 0L
             fun rate(delta: Long, win: Long) = (delta.coerceAtLeast(0L) * 1000L) / win
             fun connRate(cur: Long, prevVal: Long?) = when {
                 eff != null && prevVal != null -> rate(cur - prevVal, dt)
@@ -135,33 +133,37 @@ class ConnectionsDesign(context: Context) : Design<ConnectionsDesign.Request>(co
             val gUp = if (eff != null) rate(snapshot.uploadTotal - eff.upTotal, dt) else 0L
             val gDown = if (eff != null) rate(snapshot.downloadTotal - eff.downTotal, dt) else 0L
             val conns = snapshot.connections
-            val rows = ArrayList<ConnectionRow>(conns.size); val byId = HashMap<String, ConnectionRow>(conns.size); val stats = HashMap<String, LongArray>(conns.size)
+            val rows = ArrayList<ConnectionRow>(conns.size); val stats = HashMap<String, LongArray>(conns.size)
+            var detailRow: ConnectionRow? = null
             for (item in conns) {
                 val p = eff?.stats?.get(item.id); stats[item.id] = longArrayOf(item.upload, item.download)
-                ConnectionRow(item, connRate(item.upload, p?.get(0)), connRate(item.download, p?.get(1))).also { rows.add(it); byId[item.id] = it }
+                val row = ConnectionRow(item, connRate(item.upload, p?.get(0)), connRate(item.download, p?.get(1)))
+                rows.add(row)
+                if (item.id == state.detailId) detailRow = row
             }
-            val filtered = filterRows(rows, q)
-            SnapshotComputation(reset, gUp, gDown, rows, byId, stats, filtered, ConnectionAdapter.calculateDiff(oldDisplayed, filtered))
+            val filtered = filterRows(rows, state.query)
+            SnapshotComputation(reset, gUp, gDown, rows, detailRow, stats, filtered, ConnectionAdapter.calculateDiff(state.oldDisplayed, filtered))
         }
         withContext(Dispatchers.Main.immediate) {
-            if (cleanedUp || sGen != snapshotGeneration) return@withContext
+            if (cleanedUp || state.sGen != snapshotGeneration) return@withContext
             if (computed.counterReset) binding.sparklineView.reset()
-            prevSnapshot = SnapshotPrev(nowMs, snapshot.uploadTotal, snapshot.downloadTotal, computed.nextStats)
+            prevSnapshot = SnapshotPrev(state.nowMs, snapshot.uploadTotal, snapshot.downloadTotal, computed.nextStats)
             allRows = computed.rows
             binding.speedDownView.text = "↓ ${formatByteSpeed(computed.globalDownSpeed)}"
             binding.speedUpView.text = "↑ ${formatByteSpeed(computed.globalUpSpeed)}"
             binding.sparklineView.push(computed.globalDownSpeed, computed.globalUpSpeed)
             renderTotals(snapshot)
-            activeDetailSheet?.takeIf { !it.closed }?.let { d -> computed.rowsById[d.connectionId]?.let(d::updateLive) ?: d.markClosed() }
-            if (fGen == filterGeneration) dispatchFilteredList(oldDisplayed, computed.filtered, computed.diffResult) else applyFilter()
+            activeDetailSheet?.takeIf { !it.closed }?.let { d ->
+                val target = if (d.connectionId == state.detailId) computed.detailRow else computed.rows.find { it.item.id == d.connectionId }
+                target?.let(d::updateLive) ?: d.markClosed()
+            }
+            if (state.fGen == filterGeneration) dispatchFilteredList(state.oldDisplayed, computed.filtered, computed.diffResult) else applyFilter()
         }
     }
 
     fun setAnimationsActive(active: Boolean) { if (animationsActive != active) { animationsActive = active; if (!active) stopAnimations() } }
     fun reEnableDetailClose(connectionId: String) {
-        activeDetailSheet?.takeIf { it.connectionId == connectionId && !it.closed }?.binding?.detailCloseButton?.apply {
-            isEnabled = true; alpha = 1f
-        }
+        activeDetailSheet?.takeIf { it.connectionId == connectionId && !it.closed }?.binding?.detailCloseButton?.apply { isEnabled = true; alpha = 1f }
     }
     fun markDetailClosed(connectionId: String) { activeDetailSheet?.takeIf { it.connectionId == connectionId }?.markClosed() }
 
@@ -183,17 +185,8 @@ class ConnectionsDesign(context: Context) : Design<ConnectionsDesign.Request>(co
     }
 
     fun toggleSearch() {
-        val input = binding.searchInput; input.animate().cancel()
-        val slide = -palette.density * 8f; searchVisible = !searchVisible
-        if (!searchVisible) {
-            context.getSystemService<InputMethodManager>()?.hideSoftInputFromWindow(input.windowToken, 0)
-            input.clearFocus(); input.setText("")
-        } else {
-            input.alpha = 0f; input.translationY = slide; input.visibility = View.VISIBLE; input.requestFocus()
-        }
-        input.animate().alpha(if (searchVisible) 1f else 0f).translationY(if (searchVisible) 0f else slide)
-            .setDuration(if (searchVisible) 180L else 140L).setInterpolator(DecelerateInterpolator())
-            .withEndAction { if (!searchVisible) { input.visibility = View.GONE; input.alpha = 1f; input.translationY = 0f } }.start()
+        searchVisible = !searchVisible
+        binding.searchInput.setSearchVisible(searchVisible, animated = true)
     }
 
     fun toggleAutoRefresh() {
@@ -213,7 +206,7 @@ class ConnectionsDesign(context: Context) : Design<ConnectionsDesign.Request>(co
     }
 
     private fun showTrackedDialog(builder: MaterialAlertDialogBuilder) {
-        if (cleanedUp || !isContextAlive) return
+        if (cleanedUp || !context.isActivityAlive) return
         val d = builder.create(); d.setOnDismissListener { activeDialogs.remove(d) }; activeDialogs.add(d); d.show()
     }
 
@@ -262,7 +255,7 @@ class ConnectionsDesign(context: Context) : Design<ConnectionsDesign.Request>(co
     }
 
     private fun showDetailSheet(row: ConnectionRow) {
-        if (cleanedUp || !isContextAlive || activeDetailSheet?.dialog?.isShowing == true || activeDialogs.any { it.isShowing }) return
+        if (cleanedUp || !context.isActivityAlive || activeDetailSheet?.dialog?.isShowing == true || activeDialogs.any { it.isShowing }) return
         val dialog = AppBottomSheetDialog(context)
         val sheetBinding = DialogConnectionDetailBinding.inflate(dialog.layoutInflater)
         dialog.setContentView(sheetBinding.root)
@@ -284,8 +277,7 @@ class ConnectionsDesign(context: Context) : Design<ConnectionsDesign.Request>(co
     }.trimEnd()
 
     private fun MaterialButton.tint(bg: Int, fg: Int) {
-        backgroundTintList = ColorStateList.valueOf(bg)
-        setTextColor(fg)
+        backgroundTintList = ColorStateList.valueOf(bg); setTextColor(fg)
         rippleColor = ColorStateList.valueOf(palette.alpha(fg, 44, 30))
     }
 
@@ -343,7 +335,7 @@ class ConnectionsDesign(context: Context) : Design<ConnectionsDesign.Request>(co
 
         fun updateLive(row: ConnectionRow) {
             val item = row.item
-            if (item.displayTarget != lastItem.displayTarget || item.displayChain != lastItem.displayChain || item.displayRule != lastItem.displayRule) bindStaticFields(item)
+            if (!item.hasSameMetadata(lastItem)) bindStaticFields(item)
             lastItem = item
             downMetric.first.text = formatByteSpeed(row.downSpeed); downMetric.second.text = context.getString(R.string.connection_total_prefix, formatByteSize(item.download))
             upMetric.first.text = formatByteSpeed(row.upSpeed); upMetric.second.text = context.getString(R.string.connection_total_prefix, formatByteSize(item.upload))
@@ -363,9 +355,13 @@ class ConnectionsDesign(context: Context) : Design<ConnectionsDesign.Request>(co
     }
 
     private class SnapshotPrev(val timeMs: Long, val upTotal: Long, val downTotal: Long, val stats: Map<String, LongArray>)
+    private class SnapshotInput(
+        val sGen: Long, val fGen: Long, val nowMs: Long, val prev: SnapshotPrev?,
+        val query: String, val oldDisplayed: List<ConnectionRow>, val detailId: String?,
+    )
     private class SnapshotComputation(
         val counterReset: Boolean, val globalUpSpeed: Long, val globalDownSpeed: Long, val rows: List<ConnectionRow>,
-        val rowsById: Map<String, ConnectionRow>, val nextStats: Map<String, LongArray>, val filtered: List<ConnectionRow>, val diffResult: DiffUtil.DiffResult,
+        val detailRow: ConnectionRow?, val nextStats: Map<String, LongArray>, val filtered: List<ConnectionRow>, val diffResult: DiffUtil.DiffResult,
     )
     private class PendingListUpdate(val oldItems: List<ConnectionRow>, val newItems: List<ConnectionRow>, val diffResult: DiffUtil.DiffResult)
     private class DetailField(

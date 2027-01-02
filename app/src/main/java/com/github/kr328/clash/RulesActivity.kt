@@ -1,8 +1,8 @@
 package com.github.kr328.clash
 
 import com.github.kr328.clash.common.log.Log
-import com.github.kr328.clash.design.RulesDesign
 import com.github.kr328.clash.design.R
+import com.github.kr328.clash.design.RulesDesign
 import com.github.kr328.clash.design.ui.ToastDuration
 import com.github.kr328.clash.design.util.showExceptionToast
 import com.github.kr328.clash.util.withClash
@@ -34,9 +34,7 @@ class RulesActivity : BaseActivity<RulesDesign>() {
             select<Unit> {
                 events.onReceive {
                     when (it) {
-                        Event.ActivityStart -> {
-                            if (!clashRunning) finish() else reloadRules()
-                        }
+                        Event.ActivityStart -> if (!clashRunning) finish() else reloadRules()
                         Event.ClashStart, Event.ProfileLoaded -> reloadRules()
                         Event.ClashStop -> finish()
                         else -> Unit
@@ -50,30 +48,25 @@ class RulesActivity : BaseActivity<RulesDesign>() {
                                 design.rebindRule(req.index)
                                 return@onReceive
                             }
-                            var failed = false
                             val ok = try {
                                 withClash { setRuleDisabled(req.index, req.disabled) }
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: Exception) {
-                                failed = true
                                 Log.w("Update rule ${req.index} failed", e)
                                 design.showExceptionToast(e)
-                                false
+                                design.rebindRule(req.index)
+                                return@onReceive
                             }
                             if (ok) {
                                 design.showToast(
                                     if (req.disabled) R.string.rule_disabled else R.string.rule_enabled,
                                     ToastDuration.Short
                                 )
-                                if (reloadRules()) {
-                                    design.rebindRule(req.index)
-                                }
+                                if (reloadRules()) design.rebindRule(req.index)
                             } else {
+                                design.showToast(R.string.unavailable, ToastDuration.Short)
                                 design.rebindRule(req.index)
-                                if (!failed) {
-                                    design.showToast(R.string.unavailable, ToastDuration.Short)
-                                }
                             }
                         }
                     }

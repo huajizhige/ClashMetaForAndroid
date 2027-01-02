@@ -1,20 +1,14 @@
 package com.github.kr328.clash.design
 
-import android.app.Activity
 import android.content.Context
-import android.os.Handler
-import android.os.Looper
 import android.view.View
 import androidx.appcompat.app.AlertDialog
 import com.github.kr328.clash.core.model.TunnelState
 import com.github.kr328.clash.core.util.trafficTotal
 import com.github.kr328.clash.design.databinding.DesignAboutBinding
 import com.github.kr328.clash.design.databinding.DesignMainBinding
-import com.github.kr328.clash.design.util.layoutInflater
-import com.github.kr328.clash.design.util.resolveThemedColor
-import com.github.kr328.clash.design.util.root
+import com.github.kr328.clash.design.util.*
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 
 class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
@@ -100,24 +94,10 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
 
     suspend fun showAbout(versionName: String) {
         withContext(Dispatchers.Main.immediate) {
-            val activity = context as? Activity
-            if (activity != null && (activity.isFinishing || activity.isDestroyed)) {
-                return@withContext
-            }
-            if (aboutDialog?.isShowing == true) return@withContext
-
-            val binding = DesignAboutBinding.inflate(context.layoutInflater).apply {
-                this.versionName = versionName
-            }
-
-            val dialog = AlertDialog.Builder(context)
-                .setView(binding.root)
-                .create()
-            dialog.setOnDismissListener {
-                if (aboutDialog === dialog) {
-                    aboutDialog = null
-                }
-            }
+            if (!context.isActivityAlive || aboutDialog?.isShowing == true) return@withContext
+            val binding = DesignAboutBinding.inflate(context.layoutInflater).apply { this.versionName = versionName }
+            val dialog = AlertDialog.Builder(context).setView(binding.root).create()
+            dialog.setOnDismissListener { if (aboutDialog === dialog) aboutDialog = null }
             aboutDialog = dialog
             dialog.show()
         }
@@ -129,18 +109,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         binding.colorClashStarted = context.resolveThemedColor(com.google.android.material.R.attr.colorPrimary)
         binding.colorClashStopped = context.resolveThemedColor(R.attr.colorClashStopped)
 
-        val lifecycleJob = Job(coroutineContext[Job])
-        lifecycleJob.invokeOnCompletion {
-            val dismiss = {
-                aboutDialog?.dismiss()
-                aboutDialog = null
-            }
-            if (Looper.myLooper() == Looper.getMainLooper()) {
-                dismiss()
-            } else {
-                Handler(Looper.getMainLooper()).post(dismiss)
-            }
-        }
+        doOnDestroyMain { aboutDialog?.dismiss(); aboutDialog = null }
     }
 
     fun request(request: Request) {

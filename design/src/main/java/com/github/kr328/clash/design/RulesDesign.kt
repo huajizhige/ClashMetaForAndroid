@@ -2,8 +2,6 @@ package com.github.kr328.clash.design
 
 import android.content.Context
 import android.view.View
-import android.view.inputmethod.InputMethodManager
-import androidx.core.content.getSystemService
 import androidx.core.widget.doAfterTextChanged
 import androidx.recyclerview.widget.DividerItemDecoration
 import com.github.kr328.clash.core.model.RuleInfo
@@ -49,16 +47,7 @@ class RulesDesign(context: Context) : Design<RulesDesign.Request>(context) {
         if (!cleanedUp) adapter.notifyRuleStateRebind(index)
     }
 
-    fun toggleSearch() {
-        val input = binding.searchInput
-        if (input.visibility == View.VISIBLE) {
-            context.getSystemService<InputMethodManager>()?.hideSoftInputFromWindow(input.windowToken, 0)
-            input.clearFocus(); input.setText(""); input.visibility = View.GONE
-        } else {
-            input.visibility = View.VISIBLE; input.requestFocus()
-        }
-    }
-
+    fun toggleSearch() = binding.searchInput.setSearchVisible(binding.searchInput.visibility != View.VISIBLE)
     fun requestRefresh() { requests.trySend(Request.Refresh) }
 
     private fun applyFilter() {

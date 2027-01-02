@@ -30,8 +30,7 @@ class RuleAdapter(
     fun applyDiff(newItems: List<RuleInfo>, diffResult: DiffUtil.DiffResult) { items = newItems; diffResult.dispatchUpdatesTo(this) }
 
     fun notifyRuleStateRebind(ruleIndex: Int) {
-        val pos = items.indexOfFirst { it.index == ruleIndex }
-        if (pos >= 0) notifyItemChanged(pos, PAYLOAD_DISABLED_ONLY)
+        items.indexOfFirst { it.index == ruleIndex }.takeIf { it >= 0 }?.let { notifyItemChanged(it, PAYLOAD_DISABLED_ONLY) }
     }
 
     fun clear() {
@@ -82,20 +81,18 @@ class RuleAdapter(
 
     override fun onViewRecycled(holder: Holder) { holder.current = null; super.onViewRecycled(holder) }
 
-    private class RuleDiffCallback(private val oldList: List<RuleInfo>, private val newList: List<RuleInfo>) : DiffUtil.Callback() {
-        override fun getOldListSize(): Int = oldList.size
-        override fun getNewListSize(): Int = newList.size
-        override fun areItemsTheSame(o: Int, n: Int): Boolean = oldList[o].index == newList[n].index
-        override fun areContentsTheSame(o: Int, n: Int): Boolean = oldList[o] == newList[n]
-        override fun getChangePayload(o: Int, n: Int): Any? {
-            val a = oldList[o]; val b = newList[n]
-            return if (a.type == b.type && a.payload == b.payload && a.proxy == b.proxy && a.size == b.size) PAYLOAD_DISABLED_ONLY else null
-        }
-    }
-
     companion object {
         const val PAYLOAD_DISABLED_ONLY = "DISABLED_ONLY"
-        fun calculateDiff(oldItems: List<RuleInfo>, newItems: List<RuleInfo>): DiffUtil.DiffResult =
-            DiffUtil.calculateDiff(RuleDiffCallback(oldItems, newItems), false)
+        fun calculateDiff(oldList: List<RuleInfo>, newList: List<RuleInfo>): DiffUtil.DiffResult =
+            DiffUtil.calculateDiff(object : DiffUtil.Callback() {
+                override fun getOldListSize() = oldList.size
+                override fun getNewListSize() = newList.size
+                override fun areItemsTheSame(o: Int, n: Int) = oldList[o].index == newList[n].index
+                override fun areContentsTheSame(o: Int, n: Int) = oldList[o] == newList[n]
+                override fun getChangePayload(o: Int, n: Int): Any? {
+                    val a = oldList[o]; val b = newList[n]
+                    return if (a.type == b.type && a.payload == b.payload && a.proxy == b.proxy && a.size == b.size) PAYLOAD_DISABLED_ONLY else null
+                }
+            }, false)
     }
 }

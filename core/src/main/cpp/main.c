@@ -237,77 +237,43 @@ Java_com_github_kr328_clash_core_bridge_Bridge_nativeLoad(JNIEnv *env, jobject t
 static jmethodID m_local_api_response;
 static jclass c_local_api_response;
 
+static jobject make_local_api_response(JNIEnv *env, jint status_code, const char *data, const char *err) {
+    jstring j_data = new_string(data != NULL ? data : "");
+    if (j_data == NULL || (*env)->ExceptionCheck(env)) {
+        if (j_data != NULL) (*env)->DeleteLocalRef(env, j_data);
+        return NULL;
+    }
+    jstring j_err = err != NULL ? new_string(err) : NULL;
+    if ((err != NULL && j_err == NULL) || (*env)->ExceptionCheck(env)) {
+        if (j_err != NULL) (*env)->DeleteLocalRef(env, j_err);
+        (*env)->DeleteLocalRef(env, j_data);
+        return NULL;
+    }
+    jobject result = (*env)->NewObject(env, c_local_api_response, m_local_api_response, status_code, j_data, j_err);
+    (*env)->DeleteLocalRef(env, j_data);
+    if (j_err != NULL) (*env)->DeleteLocalRef(env, j_err);
+    return result;
+}
+
 JNIEXPORT jobject JNICALL
 Java_com_github_kr328_clash_core_bridge_Bridge_nativeCallLocalApi(JNIEnv *env, jobject thiz,
-                                                                  jstring method,
-                                                                  jstring path,
-                                                                  jstring body) {
+                                                                  jstring method, jstring path, jstring body) {
     TRACE_METHOD();
-
-    if (method == NULL || path == NULL) {
-        jstring j_data = new_string("");
-        if (j_data == NULL || (*env)->ExceptionCheck(env)) {
-            if (j_data != NULL)
-                (*env)->DeleteLocalRef(env, j_data);
-            return NULL;
-        }
-        jstring j_err = new_string("invalid local API arguments: method and path are required");
-        if (j_err == NULL || (*env)->ExceptionCheck(env)) {
-            (*env)->DeleteLocalRef(env, j_data);
-            if (j_err != NULL)
-                (*env)->DeleteLocalRef(env, j_err);
-            return NULL;
-        }
-        jobject result = (*env)->NewObject(env, c_local_api_response, m_local_api_response,
-                                           (jint) 0, j_data, j_err);
-        (*env)->DeleteLocalRef(env, j_data);
-        (*env)->DeleteLocalRef(env, j_err);
-        return result;
-    }
+    if (method == NULL || path == NULL)
+        return make_local_api_response(env, 0, "", "invalid local API arguments: method and path are required");
 
     scoped_string _method = get_string(method);
-    if (_method == NULL || (*env)->ExceptionCheck(env))
-        return NULL;
-
+    if (_method == NULL || (*env)->ExceptionCheck(env)) return NULL;
     scoped_string _path = get_string(path);
-    if (_path == NULL || (*env)->ExceptionCheck(env))
-        return NULL;
-
+    if (_path == NULL || (*env)->ExceptionCheck(env)) return NULL;
     scoped_string _body = body != NULL ? get_string(body) : NULL;
-    if ((body != NULL && _body == NULL) || (*env)->ExceptionCheck(env))
-        return NULL;
+    if ((body != NULL && _body == NULL) || (*env)->ExceptionCheck(env)) return NULL;
 
     int status_code = 0;
     scoped_string resp_body = NULL;
     scoped_string err_msg = NULL;
-
     callLocalApi(_method, _path, _body, &status_code, &resp_body, &err_msg);
-
-    jstring j_data = new_string(resp_body != NULL ? resp_body : "");
-    if (j_data == NULL || (*env)->ExceptionCheck(env)) {
-        if (j_data != NULL)
-            (*env)->DeleteLocalRef(env, j_data);
-        return NULL;
-    }
-
-    jstring j_err = NULL;
-    if (err_msg != NULL) {
-        j_err = new_string(err_msg);
-        if (j_err == NULL || (*env)->ExceptionCheck(env)) {
-            (*env)->DeleteLocalRef(env, j_data);
-            if (j_err != NULL)
-                (*env)->DeleteLocalRef(env, j_err);
-            return NULL;
-        }
-    }
-
-    jobject result = (*env)->NewObject(env, c_local_api_response, m_local_api_response,
-                                       (jint) status_code, j_data, j_err);
-    (*env)->DeleteLocalRef(env, j_data);
-    if (j_err != NULL)
-        (*env)->DeleteLocalRef(env, j_err);
-
-    return result;
+    return make_local_api_response(env, (jint) status_code, resp_body, err_msg);
 }
 
 JNIEXPORT void JNICALL

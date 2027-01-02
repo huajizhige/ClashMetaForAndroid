@@ -8,6 +8,7 @@ import com.github.kr328.clash.core.util.parseInetSocketAddress
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
@@ -226,206 +227,139 @@ object Clash {
 
     @Serializable
     private data class RawConnectionMetadata(
-        val network: String = "",
-        val type: String = "",
-        val host: String = "",
-        val destinationIP: String = "",
-        val destinationPort: JsonPrimitive? = null,
-        val sourceIP: String = "",
-        val sourcePort: JsonPrimitive? = null,
-        val process: String = "",
+        val network: String = "", val type: String = "", val host: String = "",
+        val destinationIP: String = "", val destinationPort: JsonPrimitive? = null,
+        val sourceIP: String = "", val sourcePort: JsonPrimitive? = null, val process: String = "",
     )
 
     @Serializable
     private data class RawConnectionTracker(
-        val id: String = "",
-        val metadata: RawConnectionMetadata? = null,
-        val upload: Long = 0L,
-        val download: Long = 0L,
-        val start: String = "",
-        val chains: List<String>? = null,
-        val rule: String = "",
-        val rulePayload: String = "",
+        val id: String = "", val metadata: RawConnectionMetadata? = null,
+        val upload: Long = 0L, val download: Long = 0L, val start: String = "",
+        val chains: List<String>? = null, val rule: String = "", val rulePayload: String = "",
     )
 
     @Serializable
     private data class RawConnectionSnapshot(
-        val downloadTotal: Long = 0L,
-        val uploadTotal: Long = 0L,
-        val memory: Long = 0L,
+        val downloadTotal: Long = 0L, val uploadTotal: Long = 0L, val memory: Long = 0L,
         val connections: List<RawConnectionTracker?>? = null,
     )
 
-    private fun parseAsciiDigits(value: String, start: Int, len: Int): Int {
-        if (start < 0 || len <= 0 || start + len > value.length) return -1
-        var result = 0
-        for (i in start until start + len) {
-            val c = value[i]
-            if (c !in '0'..'9') return -1
-            result = result * 10 + (c - '0')
-        }
-        return result
-    }
+    @Serializable
+    private data class RawMemoryResponse(val inuse: Long = 0L)
 
-    private fun daysInMonth(year: Int, month: Int): Int = when (month) {
-        1, 3, 5, 7, 8, 10, 12 -> 31
-        4, 6, 9, 11 -> 30
-        2 -> if ((year % 4 == 0 && year % 100 != 0) || year % 400 == 0) 29 else 28
-        else -> 0
+    @Serializable
+    private data class RawRuleExtra(val disabled: Boolean = false, val hitCount: Long = 0L, val missCount: Long = 0L)
+
+    @Serializable
+    private data class RawRuleItem(
+        val index: Int = -1, val type: String = "", val payload: String = "",
+        val proxy: String = "", val size: Int = -1, val extra: RawRuleExtra? = null,
+    )
+
+    @Serializable
+    private data class RawRulesResponse(val rules: List<RawRuleItem?>? = null)
+
+    private fun asciiInt(s: String, start: Int, len: Int): Int {
+        if (start < 0 || len <= 0 || start + len > s.length) return -1
+        var v = 0
+        for (i in start until start + len) {
+            val d = s[i] - '0'
+            if (d !in 0..9) return -1
+            v = v * 10 + d
+        }
+        return v
     }
 
     internal fun parseRfc3339ToEpochMillis(value: String): Long {
-        if (value.length < 20) return 0L
-        if (value[4] != '-' || value[7] != '-' || (value[10] != 'T' && value[10] != 't') ||
-            value[13] != ':' || value[16] != ':'
+        if (value.length < 20 || value[4] != '-' || value[7] != '-' ||
+            (value[10] != 'T' && value[10] != 't') || value[13] != ':' || value[16] != ':'
         ) return 0L
-
-        val year = parseAsciiDigits(value, 0, 4)
-        val month = parseAsciiDigits(value, 5, 2)
-        val day = parseAsciiDigits(value, 8, 2)
-        val hour = parseAsciiDigits(value, 11, 2)
-        val minute = parseAsciiDigits(value, 14, 2)
-        val second = parseAsciiDigits(value, 17, 2)
-        if (year < 0 || month !in 1..12 || day !in 1..daysInMonth(year, month) ||
-            hour !in 0..23 || minute !in 0..59 || second !in 0..60
-        ) {
-            return 0L
+        val y0 = asciiInt(value, 0, 4)
+        val mo = asciiInt(value, 5, 2)
+        val d = asciiInt(value, 8, 2)
+        val h = asciiInt(value, 11, 2)
+        val mi = asciiInt(value, 14, 2)
+        val s = asciiInt(value, 17, 2)
+        val maxDay = when (mo) {
+            1, 3, 5, 7, 8, 10, 12 -> 31
+            4, 6, 9, 11 -> 30
+            2 -> if ((y0 % 4 == 0 && y0 % 100 != 0) || y0 % 400 == 0) 29 else 28
+            else -> 0
         }
+        if (y0 < 0 || mo !in 1..12 || d !in 1..maxDay || h !in 0..23 || mi !in 0..59 || s !in 0..60) return 0L
 
         var idx = 19
         var millis = 0L
         if (idx < value.length && value[idx] == '.') {
-            idx++
+            val start = ++idx
             var frac = 0
-            var fracDigits = 0
-            var millisDigits = 0
             while (idx < value.length && value[idx] in '0'..'9') {
-                if (millisDigits < 3) {
-                    frac = frac * 10 + (value[idx] - '0')
-                    millisDigits++
-                }
-                fracDigits++
+                if (idx - start < 3) frac = frac * 10 + (value[idx] - '0')
                 idx++
             }
-            if (fracDigits == 0) return 0L
-            while (millisDigits < 3) {
-                frac *= 10
-                millisDigits++
-            }
-            millis = frac.toLong()
+            val digits = idx - start
+            if (digits == 0) return 0L
+            millis = frac * when (digits) { 1 -> 100L; 2 -> 10L; else -> 1L }
         }
-
         if (idx >= value.length) return 0L
-
-        var offsetSeconds = 0L
-        when (val tz = value[idx]) {
-            'Z', 'z' -> idx++
+        val offsetSec = when (val tz = value[idx]) {
+            'Z', 'z' -> if (idx + 1 == value.length) 0L else return 0L
             '+', '-' -> {
                 if (idx + 6 != value.length || value[idx + 3] != ':') return 0L
-                val tzH = parseAsciiDigits(value, idx + 1, 2)
-                val tzM = parseAsciiDigits(value, idx + 4, 2)
+                val tzH = asciiInt(value, idx + 1, 2)
+                val tzM = asciiInt(value, idx + 4, 2)
                 if (tzH !in 0..23 || tzM !in 0..59) return 0L
-                val sign = if (tz == '+') 1L else -1L
-                offsetSeconds = sign * (tzH * 3600L + tzM * 60L)
-                idx += 6
+                (if (tz == '+') 1L else -1L) * (tzH * 3600L + tzM * 60L)
             }
             else -> return 0L
         }
-        if (idx != value.length) return 0L
-
-        val y = if (month <= 2) year - 1L else year.toLong()
+        val y = if (mo <= 2) y0 - 1L else y0.toLong()
         val era = if (y >= 0) y / 400L else (y - 399L) / 400L
         val yoe = y - era * 400L
-        val m = month.toLong()
-        val doy = (153L * (m + if (m > 2) -3L else 9L) + 2L) / 5L + day - 1L
-        val doe = yoe * 365L + yoe / 4L - yoe / 100L + doy
-        val daysSinceEpoch = era * 146097L + doe - 719468L
-
-        val totalSeconds = daysSinceEpoch * 86400L + hour * 3600L + minute * 60L + second - offsetSeconds
-        return totalSeconds * 1000L + millis
+        val doy = (153L * (mo + if (mo > 2) -3L else 9L) + 2L) / 5L + d - 1L
+        val days = era * 146097L + yoe * 365L + yoe / 4L - yoe / 100L + doy - 719468L
+        return (days * 86400L + h * 3600L + mi * 60L + s - offsetSec) * 1000L + millis
     }
 
-    @Serializable
-    private data class RawMemoryResponse(
-        val inuse: Long = 0L,
-    )
+    fun callLocalApi(method: String, path: String, body: String? = null): LocalApiResponse =
+        Bridge.nativeCallLocalApi(method, path, body)
 
-    @Serializable
-    private data class RawRuleExtra(
-        val disabled: Boolean = false,
-        val hitCount: Long = 0L,
-        val missCount: Long = 0L,
-    )
-
-    @Serializable
-    private data class RawRuleItem(
-        val index: Int = -1,
-        val type: String = "",
-        val payload: String = "",
-        val proxy: String = "",
-        val size: Int = -1,
-        val extra: RawRuleExtra? = null,
-    )
-
-    @Serializable
-    private data class RawRulesResponse(
-        val rules: List<RawRuleItem?>? = null,
-    )
-
-    fun callLocalApi(method: String, path: String, body: String? = null): LocalApiResponse {
-        return Bridge.nativeCallLocalApi(method, path, body)
-    }
-
-    internal fun requireLocalApiSuccess(
-        method: String,
-        path: String,
-        response: LocalApiResponse,
-    ): String {
-        if (response.error != null) {
-            throw ClashException("Local API $method $path failed: ${response.error}")
-        }
+    internal fun requireLocalApiSuccess(method: String, path: String, response: LocalApiResponse): String {
+        if (response.error != null) throw ClashException("Local API $method $path failed: ${response.error}")
         if (response.code !in 200..299) {
             val detail = response.data.trim().take(256)
-            val msg = if (detail.isNotEmpty()) {
-                "Local API $method $path returned HTTP ${response.code}: $detail"
-            } else {
-                "Local API $method $path returned HTTP ${response.code}"
-            }
-            throw ClashException(msg)
+            val suffix = if (detail.isNotEmpty()) ": $detail" else ""
+            throw ClashException("Local API $method $path returned HTTP ${response.code}$suffix")
         }
         return response.data
     }
 
-    internal fun isCloseConnectionResponseAccepted(
-        id: String,
-        response: LocalApiResponse,
-    ): Boolean {
-        if (response.error != null) return false
-        return response.code in 200..299 || (id.isNotEmpty() && response.code == 404)
-    }
+    internal fun isCloseConnectionResponseAccepted(id: String, response: LocalApiResponse): Boolean =
+        response.error == null && (response.code in 200..299 || (id.isNotEmpty() && response.code == 404))
+
+    private fun <T> decodeLocalJson(endpoint: String, serializer: DeserializationStrategy<T>, payload: String): T =
+        try {
+            ConfigurationOverrideJson.decodeFromString(serializer, payload)
+        } catch (e: Exception) {
+            throw ClashException("Failed to decode $endpoint response: ${e.message}")
+        }
 
     internal fun decodeConnectionsSnapshot(payload: String, fallbackMemory: Long = 0L): ConnectionSnapshot {
-        val raw = try {
-            ConfigurationOverrideJson.decodeFromString(
-                RawConnectionSnapshot.serializer(),
-                payload
-            )
-        } catch (e: Exception) {
-            throw ClashException("Failed to decode /connections response: ${e.message}")
-        }
+        val raw = decodeLocalJson("/connections", RawConnectionSnapshot.serializer(), payload)
         val items = raw.connections.orEmpty().mapNotNull { info ->
             if (info == null) return@mapNotNull null
-            val meta = info.metadata
+            val m = info.metadata
             ConnectionItem(
                 id = info.id,
-                network = meta?.network.orEmpty(),
-                type = meta?.type.orEmpty(),
-                host = meta?.host.orEmpty(),
-                destinationIP = meta?.destinationIP.orEmpty(),
-                destinationPort = meta?.destinationPort?.contentOrNull?.toIntOrNull() ?: 0,
-                sourceIP = meta?.sourceIP.orEmpty(),
-                sourcePort = meta?.sourcePort?.contentOrNull?.toIntOrNull() ?: 0,
-                process = meta?.process.orEmpty(),
+                network = m?.network.orEmpty(),
+                type = m?.type.orEmpty(),
+                host = m?.host.orEmpty(),
+                destinationIP = m?.destinationIP.orEmpty(),
+                destinationPort = m?.destinationPort?.contentOrNull?.toIntOrNull() ?: 0,
+                sourceIP = m?.sourceIP.orEmpty(),
+                sourcePort = m?.sourcePort?.contentOrNull?.toIntOrNull() ?: 0,
+                process = m?.process.orEmpty(),
                 rule = info.rule,
                 rulePayload = info.rulePayload,
                 chains = info.chains.orEmpty(),
@@ -448,41 +382,29 @@ object Clash {
         val memInuse = if (memResp.isSuccessful && memResp.data.isNotBlank()) {
             runCatching {
                 ConfigurationOverrideJson.decodeFromString(RawMemoryResponse.serializer(), memResp.data).inuse
-            }.onFailure {
-                Log.w("Failed to decode /memory response: ${it.message}")
-            }.getOrDefault(0L)
+            }.onFailure { Log.w("Failed to decode /memory response: ${it.message}") }.getOrDefault(0L)
         } else {
             if (!memResp.isSuccessful) {
                 Log.w("Local API GET /memory failed: code=${memResp.code} err=${memResp.error} body=${memResp.data.trim().take(256)}")
             }
             0L
         }
-
-        val connResp = callLocalApi("GET", "/connections")
-        val payload = requireLocalApiSuccess("GET", "/connections", connResp)
+        val payload = requireLocalApiSuccess("GET", "/connections", callLocalApi("GET", "/connections"))
         return decodeConnectionsSnapshot(payload, memInuse)
     }
 
     fun closeConnection(id: String = ""): Boolean {
         val path = if (id.isEmpty()) "/connections" else "/connections/${Uri.encode(id)}"
         val resp = callLocalApi("DELETE", path)
-        if (isCloseConnectionResponseAccepted(id, resp)) {
-            return true
+        if (!isCloseConnectionResponseAccepted(id, resp)) {
+            Log.w("Local API DELETE $path failed: code=${resp.code} err=${resp.error} body=${resp.data.trim().take(256)}")
+            requireLocalApiSuccess("DELETE", path, resp)
         }
-        Log.w("Local API DELETE $path failed: code=${resp.code} err=${resp.error} body=${resp.data.trim().take(256)}")
-        requireLocalApiSuccess("DELETE", path, resp)
-        return false
+        return true
     }
 
     internal fun decodeRules(payload: String): List<RuleInfo> {
-        val raw = try {
-            ConfigurationOverrideJson.decodeFromString(
-                RawRulesResponse.serializer(),
-                payload
-            )
-        } catch (e: Exception) {
-            throw ClashException("Failed to decode /rules response: ${e.message}")
-        }
+        val raw = decodeLocalJson("/rules", RawRulesResponse.serializer(), payload)
         return raw.rules.orEmpty().mapIndexedNotNull { fallbackIndex, item ->
             if (item == null) return@mapIndexedNotNull null
             val extra = item.extra
@@ -499,23 +421,17 @@ object Clash {
         }
     }
 
-    fun queryRules(): List<RuleInfo> {
-        val resp = callLocalApi("GET", "/rules")
-        val payload = requireLocalApiSuccess("GET", "/rules", resp)
-        return decodeRules(payload)
-    }
+    fun queryRules(): List<RuleInfo> =
+        decodeRules(requireLocalApiSuccess("GET", "/rules", callLocalApi("GET", "/rules")))
 
     fun setRuleDisabled(index: Int, disabled: Boolean): Boolean {
-        if (index < 0) {
-            throw ClashException("Invalid rule index: $index")
-        }
+        if (index < 0) throw ClashException("Invalid rule index: $index")
         val resp = callLocalApi("PATCH", "/rules/disable", "{\"$index\":$disabled}")
-        if (resp.isSuccessful) {
-            return true
+        if (!resp.isSuccessful) {
+            Log.w("Local API PATCH /rules/disable failed: code=${resp.code} err=${resp.error} body=${resp.data.trim().take(256)}")
+            requireLocalApiSuccess("PATCH", "/rules/disable", resp)
         }
-        Log.w("Local API PATCH /rules/disable failed: code=${resp.code} err=${resp.error} body=${resp.data.trim().take(256)}")
-        requireLocalApiSuccess("PATCH", "/rules/disable", resp)
-        return false
+        return true
     }
 
     fun subscribeLogcat(): ReceiveChannel<LogMessage> {

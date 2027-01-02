@@ -14,6 +14,21 @@ import (
 	"github.com/metacubex/mihomo/tunnel"
 )
 
+func mustCall(t *testing.T, ctx context.Context, client *route.LocalClient, method, path string, body []byte, wantCodes ...int) []byte {
+	t.Helper()
+	code, data, err := client.Call(ctx, method, path, body)
+	if err != nil {
+		t.Fatalf("%s %s unexpected err: code=%d err=%v body=%q", method, path, code, err, string(data))
+	}
+	for _, want := range wantCodes {
+		if code == want {
+			return data
+		}
+	}
+	t.Fatalf("%s %s got HTTP %d, want %v (body=%q)", method, path, code, wantCodes, string(data))
+	return nil
+}
+
 func TestLocalClientEndpointsAndNoGoroutineLeak(t *testing.T) {
 	route.SetEmbedMode(true)
 	client := route.NewLocalClient()
@@ -28,45 +43,21 @@ func TestLocalClientEndpointsAndNoGoroutineLeak(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	// 1. GET /memory
-	code, data, err := client.Call(ctx, "GET", "/memory", nil)
-	if err != nil || code != 200 {
-		t.Fatalf("GET /memory failed: code=%d err=%v body=%s", code, err, string(data))
-	}
+	// 1. GET /memory & GET /connections
 	var mem struct {
 		Inuse uint64 `json:"inuse"`
 	}
-	if err := json.Unmarshal(data, &mem); err != nil {
-		t.Fatalf("GET /memory invalid JSON: %v (%s)", err, string(data))
-	}
-
-	// 2. GET /connections + DELETE /connections/{id} + DELETE /connections
-	code, data, err = client.Call(ctx, "GET", "/connections", nil)
-	if err != nil || code != 200 {
-		t.Fatalf("GET /connections failed: code=%d err=%v body=%s", code, err, string(data))
+	if err := json.Unmarshal(mustCall(t, ctx, client, "GET", "/memory", nil, 200), &mem); err != nil {
+		t.Fatalf("GET /memory invalid JSON: %v", err)
 	}
 	var snap map[string]any
-	if err := json.Unmarshal(data, &snap); err != nil {
-		t.Fatalf("GET /connections invalid JSON: %v (%s)", err, string(data))
+	if err := json.Unmarshal(mustCall(t, ctx, client, "GET", "/connections", nil, 200), &snap); err != nil {
+		t.Fatalf("GET /connections invalid JSON: %v", err)
 	}
 
-	code, _, err = client.Call(ctx, "DELETE", "/connections/nonexistent-connection-id", nil)
-	if err != nil || (code != 204 && code != 404) {
-		t.Fatalf("DELETE /connections/{id} failed: code=%d err=%v", code, err)
-	}
-
-	code, _, err = client.Call(ctx, "DELETE", "/connections", nil)
-	if err != nil || code != 204 {
-		t.Fatalf("DELETE /connections failed: code=%d err=%v", code, err)
-	}
-
-	// 3. GET /rules + PATCH /rules/disable round-trip
+	// 2. GET /rules + PATCH /rules/disable round-trip
 	checkDisabled := func(want bool) {
 		t.Helper()
-		c, body, callErr := client.Call(ctx, "GET", "/rules", nil)
-		if callErr != nil || c != 200 {
-			t.Fatalf("GET /rules failed: code=%d err=%v", c, callErr)
-		}
 		var resp struct {
 			Rules []struct {
 				Index int `json:"index"`
@@ -75,7 +66,7 @@ func TestLocalClientEndpointsAndNoGoroutineLeak(t *testing.T) {
 				} `json:"extra"`
 			} `json:"rules"`
 		}
-		if err := json.Unmarshal(body, &resp); err != nil {
+		if err := json.Unmarshal(mustCall(t, ctx, client, "GET", "/rules", nil, 200), &resp); err != nil {
 			t.Fatalf("GET /rules invalid JSON: %v", err)
 		}
 		if len(resp.Rules) != 2 {
@@ -88,78 +79,44 @@ func TestLocalClientEndpointsAndNoGoroutineLeak(t *testing.T) {
 	}
 
 	checkDisabled(false)
-	code, _, err = client.Call(ctx, "PATCH", "/rules/disable", []byte(`{"0":true}`))
-	if err != nil || code < 200 || code >= 300 {
-		t.Fatalf("PATCH /rules/disable true failed: code=%d err=%v", code, err)
-	}
+	mustCall(t, ctx, client, "PATCH", "/rules/disable", []byte(`{"0":true}`), 200, 204)
 	checkDisabled(true)
-
-	code, _, err = client.Call(ctx, "PATCH", "/rules/disable", []byte(`{"0":false}`))
-	if err != nil || code < 200 || code >= 300 {
-		t.Fatalf("PATCH /rules/disable false failed: code=%d err=%v", code, err)
-	}
+	mustCall(t, ctx, client, "PATCH", "/rules/disable", []byte(`{"0":false}`), 200, 204)
 	checkDisabled(false)
 
-	// Out-of-bounds index and empty JSON object are safely ignored (204) without changing rules.
-	code, _, err = client.Call(ctx, "PATCH", "/rules/disable", []byte(`{"999":true}`))
-	if err != nil || code != 204 {
-		t.Fatalf("PATCH /rules/disable out-of-bounds expected HTTP 204, got code=%d err=%v", code, err)
-	}
+	// 3. DELETE /connections, out-of-bounds / empty-object PATCH, and non-2xx / transport error preservation
+	mustCall(t, ctx, client, "DELETE", "/connections", nil, 204)
+	mustCall(t, ctx, client, "DELETE", "/connections/nonexistent-connection-id", nil, 204, 404)
+	mustCall(t, ctx, client, "PATCH", "/rules/disable", []byte(`{"9999":true}`), 204)
+	checkDisabled(false)
+	mustCall(t, ctx, client, "PATCH", "/rules/disable", []byte(`{}`), 204)
 	checkDisabled(false)
 
-	code, _, err = client.Call(ctx, "PATCH", "/rules/disable", []byte(`{}`))
-	if err != nil || code != 204 {
-		t.Fatalf("PATCH /rules/disable empty JSON object expected HTTP 204, got code=%d err=%v", code, err)
+	for _, badBody := range []string{"", "not-json"} {
+		if data := mustCall(t, ctx, client, "PATCH", "/rules/disable", []byte(badBody), 400); len(data) == 0 {
+			t.Fatalf("PATCH /rules/disable (%q) expected non-empty 400 body", badBody)
+		}
 	}
-	checkDisabled(false)
-
-	// Empty body returns HTTP 400 with nil transport err.
-	code, data, err = client.Call(ctx, "PATCH", "/rules/disable", nil)
-	if err != nil {
-		t.Fatalf("PATCH empty body should return HTTP 400 with nil err, got err=%v", err)
-	}
-	if code != 400 || len(data) == 0 {
-		t.Fatalf("PATCH empty body expected HTTP 400 with body, got code=%d body=%q", code, string(data))
-	}
-
-	// 4. Non-2xx HTTP responses and transport errors stay distinct (code, data, err)
-	code, data, err = client.Call(ctx, "PATCH", "/rules/disable", []byte("not-json"))
-	if err != nil {
-		t.Fatalf("PATCH invalid JSON should return HTTP 400 with nil err, got err=%v", err)
-	}
-	if code != 400 || len(data) == 0 {
-		t.Fatalf("PATCH invalid JSON expected HTTP 400 with body, got code=%d body=%q", code, string(data))
-	}
-
-	code, _, err = client.Call(ctx, "GET", "/nonexistent-endpoint-test", nil)
-	if err != nil {
-		t.Fatalf("GET unknown path should return HTTP 404 with nil err, got err=%v", err)
-	}
-	if code != 404 {
-		t.Fatalf("GET unknown path expected HTTP 404, got code=%d", code)
-	}
-
-	code, _, err = client.Call(ctx, "GET", "invalid-relative-path", nil)
-	if err == nil {
+	mustCall(t, ctx, client, "GET", "/nonexistent-endpoint-test", nil, 404)
+	if code, _, err := client.Call(ctx, "GET", "invalid-relative-path", nil); err == nil {
 		t.Fatalf("GET invalid path expected non-nil err, got code=%d err=nil", code)
 	}
 
-	// 5. Concurrent burst: verify zero goroutine leak and bounded heap growth
+	// 4. Concurrent burst: verify zero goroutine leak and bounded heap growth
 	runtime.GC()
 	baseGoroutines := runtime.NumGoroutine()
 	var beforeMem, afterMem runtime.MemStats
 	runtime.ReadMemStats(&beforeMem)
 
 	var wg sync.WaitGroup
-	errCh := make(chan error, 400)
+	errCh := make(chan error, 8)
 	for g := 0; g < 8; g++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for i := 0; i < 50; i++ {
 				for _, path := range []string{"/memory", "/connections", "/rules"} {
-					c, _, e := client.Call(ctx, "GET", path, nil)
-					if e != nil || c != 200 {
+					if c, _, e := client.Call(ctx, "GET", path, nil); e != nil || c != 200 {
 						errCh <- fmt.Errorf("GET %s failed: code=%d err=%v", path, c, e)
 						return
 					}

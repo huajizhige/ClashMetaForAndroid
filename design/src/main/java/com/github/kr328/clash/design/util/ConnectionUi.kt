@@ -1,14 +1,19 @@
 package com.github.kr328.clash.design.util
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.res.ColorStateList
 import android.graphics.*
 import android.graphics.drawable.*
 import android.os.*
 import android.view.*
 import android.view.ViewGroup.LayoutParams.*
+import android.view.animation.DecelerateInterpolator
+import android.view.inputmethod.InputMethodManager
 import android.widget.*
 import androidx.annotation.*
+import androidx.core.content.getSystemService
 import androidx.core.graphics.ColorUtils
 import androidx.recyclerview.widget.*
 import com.github.kr328.clash.core.model.ConnectionItem
@@ -74,6 +79,16 @@ internal class ConnectionPalette(context: Context) {
     }
 }
 
+internal val Context.isActivityAlive: Boolean
+    get() {
+        var c: Context? = this
+        while (c is ContextWrapper) {
+            if (c is Activity) return !c.isFinishing && !c.isDestroyed
+            c = c.baseContext
+        }
+        return true
+    }
+
 internal fun Context.resolveColorStateList(@AttrRes attr: Int, fallback: Int): ColorStateList {
     val a = obtainStyledAttributes(intArrayOf(attr))
     return try { a.getColorStateList(0) ?: ColorStateList.valueOf(fallback) } finally { a.recycle() }
@@ -90,10 +105,30 @@ private fun lp(w: Int, h: Int, weight: Float = 0f, top: Int = 0) = LinearLayout.
 private fun LinearLayout.addDivider(p: ConnectionPalette, hDp: Float) =
     addView(View(context).apply { setBackgroundColor(p.hairline) }, lp(p.dp(1f).coerceAtLeast(1), p.dp(hDp)))
 
+// Zero-child sentinel Job completes synchronously inside Design.cancel() before super.onDestroy()
+// even when sibling Dispatchers.Default jobs (e.g. DiffUtil) are still finishing.
 internal fun CoroutineScope.doOnDestroyMain(block: () -> Unit) {
     Job(coroutineContext[Job]).invokeOnCompletion {
         if (Looper.myLooper() == Looper.getMainLooper()) block() else Handler(Looper.getMainLooper()).post(block)
     }
+}
+
+internal fun EditText.setSearchVisible(visible: Boolean, animated: Boolean = false) {
+    animate().cancel()
+    if (!visible) {
+        context.getSystemService<InputMethodManager>()?.hideSoftInputFromWindow(windowToken, 0)
+        clearFocus(); setText("")
+    }
+    if (!animated) {
+        alpha = 1f; translationY = 0f; visibility = if (visible) View.VISIBLE else View.GONE
+        if (visible) requestFocus()
+        return
+    }
+    val slide = -resources.displayMetrics.density * 8f
+    if (visible) { alpha = 0f; translationY = slide; visibility = View.VISIBLE; requestFocus() }
+    animate().alpha(if (visible) 1f else 0f).translationY(if (visible) 0f else slide)
+        .setDuration(if (visible) 180L else 140L).setInterpolator(DecelerateInterpolator())
+        .withEndAction { if (!visible) { visibility = View.GONE; alpha = 1f; translationY = 0f } }.start()
 }
 
 internal fun RecyclerView.setupFastList(adapter: RecyclerView.Adapter<*>, bar: ActivityBarLayout, animator: RecyclerView.ItemAnimator? = null) {
@@ -140,9 +175,6 @@ internal fun LinearLayout.addDetailRow(p: ConnectionPalette, @StringRes labelRes
     addView(row, lp(MATCH_PARENT, WRAP_CONTENT))
     return row to valueView
 }
-
-internal fun formatHostPort(host: String, port: Int) =
-    if (port <= 0) host else "${if (host.contains(':') && !host.startsWith('[')) "[$host]" else host}:$port"
 
 internal fun formatProtocol(item: ConnectionItem): String {
     val net = item.network.uppercase(Locale.US)

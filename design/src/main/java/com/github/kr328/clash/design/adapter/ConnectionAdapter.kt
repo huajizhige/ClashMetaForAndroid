@@ -111,8 +111,7 @@ internal class ConnectionAdapter(
                 val item = current?.item ?: return@setOnClickListener
                 val now = SystemClock.elapsedRealtime()
                 if (lastCloseClickId == item.id && now - lastCloseClickElapsedMs < 500L) return@setOnClickListener
-                lastCloseClickId = item.id; lastCloseClickElapsedMs = now
-                onClose(item)
+                lastCloseClickId = item.id; lastCloseClickElapsedMs = now; onClose(item)
             }
         }
 
@@ -156,20 +155,19 @@ internal class ConnectionAdapter(
             h.trafficView.text = "$cumulativeLabel ↓\u00A0${formatByteSize(item.download)} ↑\u00A0${formatByteSize(item.upload)}"
         }
         val down = row.downSpeed.coerceAtLeast(0L); val up = row.upSpeed.coerceAtLeast(0L)
-        val barColor = if (down <= 0L && up <= 0L) palette.idleBar else if (up > down) palette.upload else palette.download
-        transitionBarColor(h, barColor, animate)
-        h.lastDownSpeed = bindSpeedPill(h.speedDownView, h.downPillBg, down, h.lastDownSpeed, activeDownPillBg, palette.download, "↓", IDLE_DOWN_SPEED_TEXT)
-        h.lastUpSpeed = bindSpeedPill(h.speedUpView, h.upPillBg, up, h.lastUpSpeed, activeUpPillBg, palette.upload, "↑", IDLE_UP_SPEED_TEXT)
+        transitionBarColor(h, if (down <= 0L && up <= 0L) palette.idleBar else if (up > down) palette.upload else palette.download, animate)
+        h.lastDownSpeed = bindSpeedPill(h.speedDownView, h.downPillBg, down, h.lastDownSpeed, activeDownPillBg, palette.download, "↓")
+        h.lastUpSpeed = bindSpeedPill(h.speedUpView, h.upPillBg, up, h.lastUpSpeed, activeUpPillBg, palette.upload, "↑")
     }
 
-    private fun bindSpeedPill(v: TextView, bg: GradientDrawable, speed: Long, last: Long, activeBg: Int, activeColor: Int, prefix: String, idleText: String): Long {
+    private fun bindSpeedPill(v: TextView, bg: GradientDrawable, speed: Long, last: Long, activeBg: Int, activeColor: Int, prefix: String): Long {
         if (speed == last) return last
         val active = speed > 0L
         if (last < 0L || active != (last > 0L)) {
             bg.setColor(if (active) activeBg else idlePillBg)
             v.setTextColor(if (active) activeColor else palette.mutedText)
         }
-        v.text = if (active) "$prefix ${formatByteSpeed(speed)}" else idleText
+        v.text = if (active) "$prefix ${formatByteSpeed(speed)}" else "$prefix 0 B/s"
         return speed
     }
 
@@ -196,25 +194,16 @@ internal class ConnectionAdapter(
         super.onViewRecycled(holder)
     }
 
-    private class RowDiffCallback(private val oldList: List<ConnectionRow>, private val newList: List<ConnectionRow>) : DiffUtil.Callback() {
-        override fun getOldListSize(): Int = oldList.size
-        override fun getNewListSize(): Int = newList.size
-        override fun areItemsTheSame(o: Int, n: Int): Boolean = oldList[o].item.id == newList[n].item.id
-        override fun areContentsTheSame(o: Int, n: Int): Boolean =
-            oldList[o].item == newList[n].item && oldList[o].upSpeed == newList[n].upSpeed && oldList[o].downSpeed == newList[n].downSpeed
-        override fun getChangePayload(o: Int, n: Int): Any? {
-            val a = oldList[o].item; val b = newList[n].item
-            return if (a.displayTarget == b.displayTarget && a.network == b.network && a.type == b.type &&
-                a.displayRule == b.displayRule && a.process == b.process && a.displayChain == b.displayChain
-            ) PAYLOAD_TRAFFIC_ONLY else null
-        }
-    }
-
     companion object {
         const val PAYLOAD_TRAFFIC_ONLY = "TRAFFIC_ONLY"
-        private const val IDLE_DOWN_SPEED_TEXT = "↓ 0 B/s"
-        private const val IDLE_UP_SPEED_TEXT = "↑ 0 B/s"
-        fun calculateDiff(oldItems: List<ConnectionRow>, newItems: List<ConnectionRow>): DiffUtil.DiffResult =
-            DiffUtil.calculateDiff(RowDiffCallback(oldItems, newItems), false)
+        fun calculateDiff(oldList: List<ConnectionRow>, newList: List<ConnectionRow>): DiffUtil.DiffResult =
+            DiffUtil.calculateDiff(object : DiffUtil.Callback() {
+                override fun getOldListSize() = oldList.size
+                override fun getNewListSize() = newList.size
+                override fun areItemsTheSame(o: Int, n: Int) = oldList[o].item.id == newList[n].item.id
+                override fun areContentsTheSame(o: Int, n: Int) = oldList[o] == newList[n]
+                override fun getChangePayload(o: Int, n: Int) =
+                    if (oldList[o].item.hasSameMetadata(newList[n].item)) PAYLOAD_TRAFFIC_ONLY else null
+            }, false)
     }
 }

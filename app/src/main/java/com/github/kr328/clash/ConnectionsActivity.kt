@@ -17,7 +17,7 @@ class ConnectionsActivity : BaseActivity<ConnectionsDesign>() {
         val design = ConnectionsDesign(this)
         setContentDesign(design)
 
-        var lastRefreshMs = 0L
+        var lastRefreshElapsedMs = 0L
 
         suspend fun refreshNow(showError: Boolean = false) {
             if (!clashRunning) return
@@ -28,14 +28,12 @@ class ConnectionsActivity : BaseActivity<ConnectionsDesign>() {
                     throw e
                 } catch (e: Exception) {
                     Log.w("Query connections failed", e)
-                    if (showError) {
-                        design.showExceptionToast(e)
-                    }
+                    if (showError) design.showExceptionToast(e)
                     return
                 }
                 design.patchSnapshot(snapshot)
             } finally {
-                lastRefreshMs = SystemClock.elapsedRealtime()
+                lastRefreshElapsedMs = SystemClock.elapsedRealtime()
             }
         }
 
@@ -47,10 +45,10 @@ class ConnectionsActivity : BaseActivity<ConnectionsDesign>() {
                     when (it) {
                         Event.ActivityStart -> {
                             design.setAnimationsActive(true)
-                            if (!clashRunning) finish() else refreshNow(showError = false)
+                            if (!clashRunning) finish() else refreshNow()
                         }
                         Event.ActivityStop -> design.setAnimationsActive(false)
-                        Event.ClashStart, Event.ProfileLoaded -> refreshNow(showError = false)
+                        Event.ClashStart, Event.ProfileLoaded -> refreshNow()
                         Event.ClashStop -> finish()
                         else -> Unit
                     }
@@ -59,62 +57,53 @@ class ConnectionsActivity : BaseActivity<ConnectionsDesign>() {
                     when (req) {
                         ConnectionsDesign.Request.Refresh -> refreshNow(showError = true)
                         is ConnectionsDesign.Request.CloseOne -> {
-                            if (clashRunning) {
-                                var failed = false
-                                val ok = try {
-                                    withClash { closeConnection(req.id) }
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (e: Exception) {
-                                    failed = true
-                                    Log.w("Close connection ${req.id} failed", e)
-                                    design.showCloseError(req.id, e)
-                                    false
-                                }
-                                if (ok) {
-                                    design.markDetailClosed(req.id)
-                                    design.showCloseFeedback(req.id, R.string.connection_closed)
-                                    refreshNow(showError = false)
-                                } else {
-                                    design.reEnableDetailClose(req.id)
-                                    if (!failed) {
-                                        design.showCloseFeedback(req.id, R.string.unavailable)
-                                    }
-                                }
+                            if (!clashRunning) {
+                                design.reEnableDetailClose(req.id)
+                                return@onReceive
+                            }
+                            val ok = try {
+                                withClash { closeConnection(req.id) }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                Log.w("Close connection ${req.id} failed", e)
+                                design.showCloseError(req.id, e)
+                                design.reEnableDetailClose(req.id)
+                                return@onReceive
+                            }
+                            if (ok) {
+                                design.markDetailClosed(req.id)
+                                design.showCloseFeedback(req.id, R.string.connection_closed)
+                                refreshNow()
                             } else {
+                                design.showCloseFeedback(req.id, R.string.unavailable)
                                 design.reEnableDetailClose(req.id)
                             }
                         }
                         ConnectionsDesign.Request.CloseAll -> {
-                            if (clashRunning) {
-                                var failed = false
-                                val ok = try {
-                                    withClash { closeConnection("") }
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (e: Exception) {
-                                    failed = true
-                                    Log.w("Close all connections failed", e)
-                                    design.showExceptionToast(e)
-                                    false
-                                }
-                                if (ok) {
-                                    design.showToast(R.string.all_connections_closed, ToastDuration.Short)
-                                    refreshNow(showError = false)
-                                } else if (!failed) {
-                                    design.showToast(R.string.unavailable, ToastDuration.Short)
-                                }
+                            if (!clashRunning) return@onReceive
+                            val ok = try {
+                                withClash { closeConnection("") }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                Log.w("Close all connections failed", e)
+                                design.showExceptionToast(e)
+                                return@onReceive
+                            }
+                            if (ok) {
+                                design.showToast(R.string.all_connections_closed, ToastDuration.Short)
+                                refreshNow()
+                            } else {
+                                design.showToast(R.string.unavailable, ToastDuration.Short)
                             }
                         }
                     }
                 }
-                if (activityStarted && design.autoRefresh) {
+                if (activityStarted && design.autoRefresh && lastRefreshElapsedMs > 0L) {
                     refreshTicker.onReceive {
-                        if (design.autoRefresh &&
-                            lastRefreshMs > 0L &&
-                            SystemClock.elapsedRealtime() - lastRefreshMs >= 800L
-                        ) {
-                            refreshNow(showError = false)
+                        if (design.autoRefresh && SystemClock.elapsedRealtime() - lastRefreshElapsedMs >= 800L) {
+                            refreshNow()
                         }
                     }
                 }
